@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Transaction;
 use App\Models\TransactionItem;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class SyncController extends Controller
@@ -54,6 +55,8 @@ class SyncController extends Controller
             'transactions.*.change_amount' => 'nullable|numeric',
             'transactions.*.payment_method' => 'required|string',
             'transactions.*.date' => 'required|string',
+            'transactions.*.delivery_date' => 'nullable|date',
+            'transactions.*.delivery_status' => 'nullable|string|in:scheduled,delivered',
             'transactions.*.customer_name' => 'nullable|string',
             'transactions.*.items' => 'required|array',
             'transactions.*.items.*.product_id' => 'required|integer',
@@ -89,6 +92,9 @@ class SyncController extends Controller
                 }
 
                 // Create transaction
+                $txDeliveryDate = !empty($txData['delivery_date'])
+                    ? Carbon::parse($txData['delivery_date'])->toDateString()
+                    : null;
                 $tx = Transaction::create([
                     'user_id' => $userId,
                     'total_amount' => $txData['total_amount'],
@@ -97,6 +103,10 @@ class SyncController extends Controller
                     'change_amount' => $txData['change_amount'] ?? 0.0,
                     'payment_method' => $txData['payment_method'],
                     'date' => $txData['date'],
+                    'delivery_date' => $txDeliveryDate,
+                    'delivery_status' => $txDeliveryDate !== null
+                        ? ($txData['delivery_status'] ?? 'scheduled')
+                        : null,
                 ]);
 
                 // Create items & deduct stock
@@ -163,6 +173,7 @@ class SyncController extends Controller
             'products.*.price' => 'required|numeric|min:0',
             'products.*.cost_price' => 'nullable|numeric|min:0',
             'products.*.stock' => 'required|numeric|min:0',
+            'products.*.last_delivery_date' => 'nullable|date',
             'products.*.unit' => 'nullable|string|max:20',
             'products.*.category' => 'nullable|string|max:100',
             'products.*.barcode' => 'nullable|string|max:100',
@@ -193,6 +204,11 @@ class SyncController extends Controller
                             ? $pData['cost_price']
                             : $existing->cost_price,
                         'stock' => $pData['stock'],
+                        'last_delivery_date' => array_key_exists('last_delivery_date', $pData)
+                            ? (!empty($pData['last_delivery_date'])
+                                ? Carbon::parse($pData['last_delivery_date'])->toDateString()
+                                : null)
+                            : $existing->last_delivery_date,
                         'category' => $pData['category'] ?? $existing->category,
                         'barcode' => $pData['barcode'] ?? $existing->barcode,
                         'variants' => is_string($pData['variants'] ?? null)
@@ -212,6 +228,9 @@ class SyncController extends Controller
                         'price' => $pData['price'],
                         'cost_price' => $pData['cost_price'] ?? null,
                         'stock' => $pData['stock'],
+                        'last_delivery_date' => !empty($pData['last_delivery_date'])
+                            ? Carbon::parse($pData['last_delivery_date'])->toDateString()
+                            : null,
                         'category' => $pData['category'] ?? null,
                         'barcode' => $pData['barcode'] ?? null,
                         'variants' => is_string($pData['variants'] ?? null)

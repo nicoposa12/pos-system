@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'stock_movement.dart';
 
 /// Universal quantity formatting utility:
 /// - Whole numbers: 20 -> "20"
@@ -63,6 +64,7 @@ class Product {
   final double price;
   final double? costPrice;
   final double stock;
+  final DateTime? lastDeliveryDate;
   final String unit;
   final String? barcode;
   final String? imagePath;
@@ -77,6 +79,7 @@ class Product {
     required this.price,
     this.costPrice,
     required this.stock,
+    this.lastDeliveryDate,
     this.unit = 'pcs',
     this.barcode,
     this.imagePath,
@@ -142,6 +145,7 @@ class Product {
           ? rawCost.toDouble()
           : double.tryParse(rawCost?.toString() ?? ''),
       stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
+      lastDeliveryDate: parseDateOnly(json['last_delivery_date']),
       unit: json['unit']?.toString().trim() ?? 'pcs',
       barcode: json['barcode']?.toString(),
       imagePath: (image != null && image.isNotEmpty) ? image : null,
@@ -163,6 +167,8 @@ class Product {
     double? costPrice,
     bool clearCostPrice = false,
     double? stock,
+    DateTime? lastDeliveryDate,
+    bool clearLastDeliveryDate = false,
     String? unit,
     String? barcode,
     String? imagePath,
@@ -177,6 +183,9 @@ class Product {
       price: price ?? this.price,
       costPrice: clearCostPrice ? null : (costPrice ?? this.costPrice),
       stock: stock ?? this.stock,
+      lastDeliveryDate: clearLastDeliveryDate
+          ? null
+          : (lastDeliveryDate ?? this.lastDeliveryDate),
       unit: unit ?? this.unit,
       barcode: barcode ?? this.barcode,
       imagePath: imagePath ?? this.imagePath,

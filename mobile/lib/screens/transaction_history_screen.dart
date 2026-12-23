@@ -41,7 +41,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   int _selectedYear = DateTime.now().year;
   late final TextEditingController _searchController;
   String _searchQuery = '';
-  String _paymentFilter = 'all'; // 'all', 'cash', 'gcash'
+  String _paymentFilter = 'all'; // 'all', 'cash', 'gcash', 'pending'
+  bool _deliveryOnly = false;
 
   @override
   void initState() {
@@ -148,6 +149,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         }
         return m == _paymentFilter;
       });
+    }
+
+    if (_deliveryOnly) {
+      list = list.where((t) => t.hasDelivery);
     }
 
     if (_searchQuery.trim().isNotEmpty) {
@@ -286,7 +291,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
       0.0,
       (sum, t) => t.totalProfit != null ? sum + t.totalAmount : sum,
     );
-    final isWide = MediaQuery.sizeOf(context).width >= 840;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isCompact = screenWidth < 400;
+    final isWide = screenWidth >= 840;
 
     return Scaffold(
       body: RefreshIndicator(
@@ -304,11 +311,13 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   pinned: true,
                   toolbarHeight: 68,
                   backgroundColor: theme.scaffoldBackgroundColor,
-                  titleSpacing: 20,
-                  title: const Text(
+                  titleSpacing: isCompact ? 14 : 20,
+                  title: Text(
                     'Sales History',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 22,
+                      fontSize: isCompact ? 19 : 22,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.4,
                     ),
@@ -317,11 +326,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     IconButton(
                       onPressed: () => _showReturnsLog(context),
                       tooltip: 'Return Log',
+                      visualDensity: isCompact
+                          ? VisualDensity.compact
+                          : VisualDensity.standard,
                       icon: const Icon(Icons.assignment_return_outlined),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 16, left: 4),
-                      child: OutlinedButton.icon(
+                    if (isCompact)
+                      IconButton(
+                        tooltip: 'Export PDF',
+                        visualDensity: VisualDensity.compact,
                         onPressed: filteredTransactions.isEmpty
                             ? null
                             : () {
@@ -334,26 +347,48 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                   storeAddress: settings.storeAddress,
                                 );
                               },
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 40),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          foregroundColor: AppTheme.accentOrange,
-                          side: BorderSide(
-                            color: AppTheme.accentOrange.withValues(
-                              alpha: 0.35,
-                            ),
-                          ),
-                        ),
                         icon: const Icon(
                           Icons.picture_as_pdf_outlined,
-                          size: 18,
+                          color: AppTheme.accentOrange,
                         ),
-                        label: const Text('Export PDF'),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(right: 16, left: 4),
+                        child: OutlinedButton.icon(
+                          onPressed: filteredTransactions.isEmpty
+                              ? null
+                              : () {
+                                  final settings = context
+                                      .read<SettingsProvider>();
+                                  PdfService.generateSalesReport(
+                                    transactions: filteredTransactions,
+                                    periodLabel: _getFilterLabel(),
+                                    storeName: settings.storeName,
+                                    storeAddress: settings.storeAddress,
+                                  );
+                                },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            foregroundColor: AppTheme.accentOrange,
+                            side: BorderSide(
+                              color: AppTheme.accentOrange.withValues(
+                                alpha: 0.35,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.picture_as_pdf_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Export PDF'),
+                        ),
                       ),
-                    ),
+                    if (isCompact) const SizedBox(width: 4),
                   ],
                 ),
 
@@ -593,6 +628,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                       _paymentFilter == 'pending'
                                       ? 'all'
                                       : 'pending',
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _PaymentFilterChip(
+                                label: 'Delivery',
+                                isSelected: _deliveryOnly,
+                                color: AppTheme.accentIndigo,
+                                onTap: () => setState(
+                                  () => _deliveryOnly = !_deliveryOnly,
                                 ),
                               ),
                             ],
@@ -897,7 +941,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 520,
-                            mainAxisExtent: 98,
+                            mainAxisExtent: 112,
                             crossAxisSpacing: 12,
                             mainAxisSpacing: 12,
                           ),
@@ -1424,6 +1468,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                 },
                               ),
                             ],
+                            const SizedBox(height: 14),
+                            OrderDeliverySection(
+                              transaction: currentTx,
+                              parentContext: context,
+                            ),
                           ],
                         ),
                       ),
@@ -2115,6 +2164,7 @@ class _TransactionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 360;
     final m = transaction.paymentMethod.toLowerCase();
     final isGcash = m == 'gcash';
     final isPending = m == 'pending' || m == 'debt';
@@ -2135,12 +2185,15 @@ class _TransactionCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 10 : 16,
+              vertical: 12,
+            ),
             child: Row(
               children: [
                 Container(
-                  width: 44,
-                  height: 44,
+                  width: isCompact ? 38 : 44,
+                  height: isCompact ? 38 : 44,
                   decoration: BoxDecoration(
                     color: methodColor.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(12),
@@ -2152,10 +2205,10 @@ class _TransactionCard extends StatelessWidget {
                               ? Icons.account_balance_wallet_rounded
                               : Icons.payments_rounded),
                     color: methodColor,
-                    size: 22,
+                    size: isCompact ? 19 : 22,
                   ),
                 ),
-                const SizedBox(width: 14),
+                SizedBox(width: isCompact ? 10 : 14),
                 Expanded(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -2166,18 +2219,18 @@ class _TransactionCard extends StatelessWidget {
                           Flexible(
                             child: Text(
                               'Order #${transaction.displayOrderNumber}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w700,
-                                fontSize: 15,
+                                fontSize: isCompact ? 14 : 15,
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           if (transaction.discount > 0) ...[
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
+                                horizontal: 5,
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
@@ -2198,7 +2251,7 @@ class _TransactionCard extends StatelessWidget {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
                       Text(
                         DateFormat(
                           'MMM d, yyyy • h:mm a',
@@ -2206,47 +2259,97 @@ class _TransactionCard extends StatelessWidget {
                         style: TextStyle(
                           color: AppTheme.mutedText(context),
                           fontWeight: FontWeight.w500,
-                          fontSize: 12,
+                          fontSize: isCompact ? 11 : 12,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                      if (transaction.hasDelivery) ...[
+                        const SizedBox(height: 3),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              transaction.isDeliveryCompleted
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.local_shipping_outlined,
+                              size: 12,
+                              color: transaction.isDeliveryCompleted
+                                  ? AppTheme.accentTeal
+                                  : AppTheme.accentIndigo,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                transaction.isDeliveryCompleted
+                                    ? 'Delivered · ${DateFormat('MMM d').format(transaction.deliveryDate!)}'
+                                    : 'Del: ${DateFormat('MMM d').format(transaction.deliveryDate!)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: isCompact ? 10.5 : 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: transaction.isDeliveryCompleted
+                                      ? AppTheme.accentTeal
+                                      : AppTheme.accentIndigo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '₱${transaction.totalAmount.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurface,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                        fontFeatures: AppTheme.tabularFigures,
-                      ),
-                    ),
-                    if (transaction.totalProfit != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        '${transaction.totalProfit! < 0 ? '-' : '+'}₱${NumberFormat('#,##0.00').format(transaction.totalProfit!.abs())} profit',
-                        style: TextStyle(
-                          color: transaction.totalProfit! < 0
-                              ? AppTheme.accentRose
-                              : AppTheme.accentTeal,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 11,
-                          fontFeatures: AppTheme.tabularFigures,
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isCompact ? 98 : 150,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '₱${transaction.totalAmount.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface,
+                            fontWeight: FontWeight.w800,
+                            fontSize: isCompact ? 14 : 16,
+                            fontFeatures: AppTheme.tabularFigures,
+                          ),
                         ),
                       ),
+                      if (transaction.totalProfit != null) ...[
+                        const SizedBox(height: 2),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '${transaction.totalProfit! < 0 ? '-' : '+'}₱${NumberFormat('#,##0.00').format(transaction.totalProfit!.abs())} profit',
+                            style: TextStyle(
+                              color: transaction.totalProfit! < 0
+                                  ? AppTheme.accentRose
+                                  : AppTheme.accentTeal,
+                              fontWeight: FontWeight.w700,
+                              fontSize: isCompact ? 10 : 11,
+                              fontFeatures: AppTheme.tabularFigures,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      _PaymentBadge(method: transaction.paymentMethod),
                     ],
-                    const SizedBox(height: 4),
-                    _PaymentBadge(method: transaction.paymentMethod),
-                  ],
+                  ),
                 ),
-                const SizedBox(width: 6),
+                SizedBox(width: isCompact ? 2 : 6),
                 Icon(
                   Icons.chevron_right_rounded,
-                  size: 20,
+                  size: isCompact ? 18 : 20,
                   color: AppTheme.mutedText(context),
                 ),
               ],

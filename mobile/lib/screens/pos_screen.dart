@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../core/app_theme.dart';
 import '../models/product.dart';
+import '../models/transaction.dart';
 import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
 import '../providers/product_provider.dart';
@@ -747,13 +748,20 @@ class _PosScreenState extends State<PosScreen> {
       context: context,
       builder: (ctx) => _PaymentSummaryDialog(
         cart: cart,
-        onComplete: (discount, cash, paymentMethod, {customerName}) {
+        onComplete: (
+          discount,
+          cash,
+          paymentMethod, {
+          customerName,
+          deliveryDate,
+        }) {
           _handleCheckout(
             context,
             discount: discount,
             cashReceived: cash,
             paymentMethod: paymentMethod,
             customerName: customerName,
+            deliveryDate: deliveryDate,
           );
         },
       ),
@@ -766,6 +774,7 @@ class _PosScreenState extends State<PosScreen> {
     double cashReceived = 0.0,
     String paymentMethod = 'cash',
     String? customerName,
+    DateTime? deliveryDate,
   }) async {
     final cart = ctx.read<CartProvider>();
     final productProvider = ctx.read<ProductProvider>();
@@ -778,17 +787,19 @@ class _PosScreenState extends State<PosScreen> {
       cashReceived: cashReceived,
       paymentMethod: paymentMethod,
       customerName: customerName,
+      deliveryDate: deliveryDate,
     );
 
     if (!mounted || !ctx.mounted) return;
     if (result != null) {
       HapticFeedback.heavyImpact();
-      transactionProvider.fetchTransactions();
-      productProvider.fetchProducts();
+      final completedTx = result['transaction'] as SaleTransaction;
+      transactionProvider.addCompletedTransaction(completedTx);
+      productProvider.refreshProducts(silent: true);
 
       showReceiptDialog(
         context,
-        transaction: result['transaction'],
+        transaction: completedTx,
         items: result['items'],
         user: auth.currentUser,
         customerName: customerName,
@@ -1472,6 +1483,7 @@ class _PaymentSummaryDialog extends StatefulWidget {
     double cash,
     String paymentMethod, {
     String? customerName,
+    DateTime? deliveryDate,
   }) onComplete;
 
   const _PaymentSummaryDialog({
@@ -1490,6 +1502,7 @@ class _PaymentSummaryDialogState extends State<_PaymentSummaryDialog> {
   double _currentDiscount = 0.0;
   double _currentCash = 0.0;
   String _paymentMethod = 'cash'; // 'cash', 'gcash', 'pending'
+  DateTime? _deliveryDate;
 
   @override
   void initState() {
@@ -1694,6 +1707,186 @@ class _PaymentSummaryDialogState extends State<_PaymentSummaryDialog> {
                   setState(() {
                     _currentDiscount = double.tryParse(val) ?? 0.0;
                   });
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // Optional Customer Delivery Date
+              Builder(
+                builder: (context) {
+                  final now = DateTime.now();
+                  final today = DateTime(now.year, now.month, now.day);
+                  final tomorrow = DateTime(now.year, now.month, now.day + 1);
+                  final selectedDay = _deliveryDate != null
+                      ? DateTime(
+                          _deliveryDate!.year,
+                          _deliveryDate!.month,
+                          _deliveryDate!.day,
+                        )
+                      : null;
+
+                  Future<void> pickDeliveryDate() async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _deliveryDate ?? today,
+                      firstDate: DateTime(2020),
+                      lastDate: now.add(const Duration(days: 365)),
+                    );
+                    if (picked != null && mounted) {
+                      setState(
+                        () => _deliveryDate = DateTime(
+                          picked.year,
+                          picked.month,
+                          picked.day,
+                        ),
+                      );
+                    }
+                  }
+
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _deliveryDate != null
+                          ? AppTheme.accentIndigo.withValues(alpha: 0.07)
+                          : AppTheme.subtleSurface(context),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      border: Border.all(
+                        color: _deliveryDate != null
+                            ? AppTheme.accentIndigo.withValues(alpha: 0.35)
+                            : AppTheme.borderColor(context),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        InkWell(
+                          onTap: pickDeliveryDate,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.local_shipping_outlined,
+                                size: 18,
+                                color: _deliveryDate != null
+                                    ? AppTheme.accentIndigo
+                                    : AppTheme.mutedText(context),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Customer Delivery Date (Optional)',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.mutedText(context),
+                                      ),
+                                    ),
+                                    Text(
+                                      _deliveryDate != null
+                                          ? DateFormat(
+                                              'EEE, MMM d, yyyy',
+                                            ).format(_deliveryDate!)
+                                          : 'Walk-in / No delivery scheduled',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: _deliveryDate != null
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: _deliveryDate != null
+                                            ? AppTheme.accentIndigo
+                                            : AppTheme.mutedText(context),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (_deliveryDate != null)
+                                IconButton(
+                                  tooltip: 'Clear delivery date',
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 30,
+                                    minHeight: 30,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                  ),
+                                  onPressed: () =>
+                                      setState(() => _deliveryDate = null),
+                                )
+                              else
+                                Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 16,
+                                  color: AppTheme.mutedText(context),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Today'),
+                              selected: selectedDay == today,
+                              showCheckmark: false,
+                              selectedColor: AppTheme.accentIndigo,
+                              labelStyle: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: selectedDay == today
+                                    ? Colors.white
+                                    : theme.colorScheme.onSurface,
+                              ),
+                              onSelected: (_) => setState(
+                                () => _deliveryDate =
+                                    selectedDay == today ? null : today,
+                              ),
+                            ),
+                            ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Tomorrow'),
+                              selected: selectedDay == tomorrow,
+                              showCheckmark: false,
+                              selectedColor: AppTheme.accentIndigo,
+                              labelStyle: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: selectedDay == tomorrow
+                                    ? Colors.white
+                                    : theme.colorScheme.onSurface,
+                              ),
+                              onSelected: (_) => setState(
+                                () => _deliveryDate =
+                                    selectedDay == tomorrow ? null : tomorrow,
+                              ),
+                            ),
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              label: const Text('Pick Date'),
+                              labelStyle: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.accentIndigo,
+                              ),
+                              onPressed: pickDeliveryDate,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
                 },
               ),
               const SizedBox(height: 16),
@@ -2033,6 +2226,7 @@ class _PaymentSummaryDialogState extends State<_PaymentSummaryDialog> {
                           cash,
                           _paymentMethod,
                           customerName: customer.isNotEmpty ? customer : null,
+                          deliveryDate: _deliveryDate,
                         );
                       }
                     : null,

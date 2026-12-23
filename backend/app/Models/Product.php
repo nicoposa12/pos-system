@@ -16,6 +16,7 @@ class Product extends Model
         'price',
         'cost_price',
         'stock',
+        'last_delivery_date',
         'unit',
         'barcode',
         'image_path',
@@ -26,6 +27,7 @@ class Product extends Model
         'price' => 'float',
         'cost_price' => 'float',
         'stock' => 'float',
+        'last_delivery_date' => 'date:Y-m-d',
         'variants' => 'array',
     ];
 
@@ -122,5 +124,10 @@ class Product extends Model
     public function transactionItems()
     {
         return $this->hasMany(TransactionItem::class);
+    }
+
+    public function stockMovements()
+    {
+        return $this->hasMany(StockMovement::class);
     }
 }

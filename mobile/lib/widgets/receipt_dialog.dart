@@ -129,6 +129,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
     if (widget.customerName != null && widget.customerName!.trim().isNotEmpty) {
       buffer.writeln('Customer: ${widget.customerName!.trim()}');
     }
+    if (widget.transaction.hasDelivery) {
+      final delStr = DateFormat('MMM dd, yyyy').format(widget.transaction.deliveryDate!);
+      buffer.writeln(
+        'Delivery: $delStr${widget.transaction.isDeliveryCompleted ? ' (Delivered)' : ''}',
+      );
+    }
     buffer.writeln(lineSep);
     buffer.writeln('ITEM / QTY                       AMOUNT');
     buffer.writeln(lineSep);
@@ -471,6 +477,22 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                               Flexible(
                                 child: Text(
                                   widget.customerName!.trim(),
+                                  style: monoBold,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (widget.transaction.hasDelivery) ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('Delivery', style: monoBold),
+                              Flexible(
+                                child: Text(
+                                  '${DateFormat('MMM dd, yyyy').format(widget.transaction.deliveryDate!)}${widget.transaction.isDeliveryCompleted ? ' (Done)' : ''}',
                                   style: monoBold,
                                   overflow: TextOverflow.ellipsis,
                                 ),

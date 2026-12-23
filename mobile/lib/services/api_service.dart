@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/stock_movement.dart';
 
 class ApiService {
   static final ApiService instance = ApiService._init();
@@ -344,6 +345,7 @@ class ApiService {
     required double price,
     double? costPrice,
     required double stock,
+    DateTime? lastDeliveryDate,
     String? unit,
     String? category,
     String? barcode,
@@ -363,6 +365,9 @@ class ApiService {
         'unit': ?unit,
         'image': await MultipartFile.fromFile(imageFilePath),
       };
+      if (lastDeliveryDate != null) {
+        map['last_delivery_date'] = formatDateOnly(lastDeliveryDate);
+      }
       if (category != null && category.trim().isNotEmpty) {
         map['category'] = category.trim();
       }
@@ -391,6 +396,9 @@ class ApiService {
         'stock': stock,
         'unit': ?unit,
       };
+      if (lastDeliveryDate != null) {
+        body['last_delivery_date'] = formatDateOnly(lastDeliveryDate);
+      }
       if (category != null && category.trim().isNotEmpty) {
         body['category'] = category.trim();
       }
@@ -422,6 +430,8 @@ class ApiService {
     double? costPrice,
     bool includeCostPrice = false,
     double? stock,
+    DateTime? lastDeliveryDate,
+    bool includeLastDeliveryDate = false,
     String? unit,
     String? category,
     String? barcode,
@@ -442,6 +452,11 @@ class ApiService {
         map['cost_price'] = costPrice?.toString() ?? '';
       }
       if (stock != null) map['stock'] = stock;
+      if (includeLastDeliveryDate || lastDeliveryDate != null) {
+        map['last_delivery_date'] = lastDeliveryDate != null
+            ? formatDateOnly(lastDeliveryDate)
+            : '';
+      }
       if (unit != null) map['unit'] = unit;
       if (category != null && category.trim().isNotEmpty) {
         map['category'] = category.trim();
@@ -472,6 +487,11 @@ class ApiService {
         body['cost_price'] = costPrice;
       }
       if (stock != null) body['stock'] = stock;
+      if (includeLastDeliveryDate || lastDeliveryDate != null) {
+        body['last_delivery_date'] = lastDeliveryDate != null
+            ? formatDateOnly(lastDeliveryDate)
+            : null;
+      }
       if (unit != null) body['unit'] = unit;
       if (category != null && category.trim().isNotEmpty) {
         body['category'] = category.trim();
@@ -561,6 +581,84 @@ class ApiService {
   ) async {
     final response = await _dio.get('/transactions/by-order/$orderNumber');
     return Map<String, dynamic>.from(response.data['transaction'] as Map);
+  }
+
+  Future<Map<String, dynamic>> updateTransactionDelivery(
+    int transactionId, {
+    DateTime? deliveryDate,
+    bool clearDeliveryDate = false,
+    String? deliveryStatus,
+  }) async {
+    final body = <String, dynamic>{};
+    if (clearDeliveryDate) {
+      body['delivery_date'] = null;
+      body['delivery_status'] = null;
+    } else if (deliveryDate != null) {
+      body['delivery_date'] = formatDateOnly(deliveryDate);
+    }
+    if (!clearDeliveryDate && deliveryStatus != null) {
+      body['delivery_status'] = deliveryStatus;
+    }
+
+    final response = await _dio.patch(
+      '/transactions/$transactionId/delivery',
+      data: body,
+    );
+    return Map<String, dynamic>.from(response.data as Map);
+  }
+
+  // ==========================================
+  // STOCK MOVEMENTS / SUPPLIER DELIVERIES
+  // ==========================================
+
+  Future<List<dynamic>> getStockMovements({
+    int? productId,
+    String? type,
+    String? from,
+    String? to,
+    String? since,
+  }) async {
+    final queryParams = <String, dynamic>{};
+    if (productId != null) queryParams['product_id'] = productId;
+    if (type != null && type.isNotEmpty) queryParams['type'] = type;
+    if (from != null && from.isNotEmpty) queryParams['from'] = from;
+    if (to != null && to.isNotEmpty) queryParams['to'] = to;
+    if (since != null && since.isNotEmpty) queryParams['since'] = since;
+
+    final response = await _dio.get(
+      '/stock-movements',
+      queryParameters: queryParams,
+    );
+    return (response.data['movements'] as List? ?? []);
+  }
+
+  Future<Map<String, dynamic>> createStockMovement({
+    required int productId,
+    required double quantity,
+    required DateTime deliveryDate,
+    String type = 'delivery',
+    double? unitCost,
+    bool updateCostPrice = false,
+    String? supplierName,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      'product_id': productId,
+      'type': type,
+      'quantity': quantity,
+      'delivery_date': formatDateOnly(deliveryDate),
+      'update_cost_price': updateCostPrice,
+    };
+    if (unitCost != null) body['unit_cost'] = unitCost;
+    if (supplierName != null && supplierName.trim().isNotEmpty) {
+      body['supplier_name'] = supplierName.trim();
+    }
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    final response = await _dio.post('/stock-movements', data: body);
+    return Map<String, dynamic>.from(response.data as Map);
   }
 
   // ==========================================

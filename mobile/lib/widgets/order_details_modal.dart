@@ -564,6 +564,11 @@ Future<void> showOrderDetailsModal(
                               },
                             ),
                           ],
+                          const SizedBox(height: 14),
+                          OrderDeliverySection(
+                            transaction: currentTx,
+                            parentContext: context,
+                          ),
                         ],
                       ),
                     ),
@@ -1628,6 +1633,273 @@ class MethodChoiceCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Interactive customer delivery card displayed inside Order Details sheets
+/// (used by both [showOrderDetailsModal] and Sales History).
+class OrderDeliverySection extends StatefulWidget {
+  final SaleTransaction transaction;
+  final BuildContext parentContext;
+
+  const OrderDeliverySection({
+    super.key,
+    required this.transaction,
+    required this.parentContext,
+  });
+
+  @override
+  State<OrderDeliverySection> createState() => _OrderDeliverySectionState();
+}
+
+class _OrderDeliverySectionState extends State<OrderDeliverySection> {
+  bool _isUpdating = false;
+
+  Future<void> _updateDelivery({
+    DateTime? deliveryDate,
+    bool clearDeliveryDate = false,
+    String? deliveryStatus,
+    required String successMessage,
+  }) async {
+    final txId = widget.transaction.id;
+    if (txId == null || _isUpdating) return;
+    setState(() => _isUpdating = true);
+    final provider = widget.parentContext.read<TransactionProvider>();
+    final updated = await provider.updateTransactionDelivery(
+      transactionId: txId,
+      deliveryDate: deliveryDate,
+      clearDeliveryDate: clearDeliveryDate,
+      deliveryStatus: deliveryStatus,
+    );
+    if (!mounted) return;
+    setState(() => _isUpdating = false);
+    final toastContext = widget.parentContext;
+    if (!toastContext.mounted) return;
+    if (updated != null) {
+      HapticFeedback.mediumImpact();
+      AppToast.show(toastContext, message: successMessage);
+    } else {
+      AppToast.show(
+        toastContext,
+        message:
+            provider.lastActionError ?? 'Failed to update delivery details.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _pickDeliveryDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: widget.transaction.deliveryDate ?? now,
+      firstDate: DateTime(2020),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    final cleanDate = DateTime(picked.year, picked.month, picked.day);
+    await _updateDelivery(
+      deliveryDate: cleanDate,
+      deliveryStatus: widget.transaction.deliveryStatus ?? 'scheduled',
+      successMessage:
+          'Delivery scheduled for ${DateFormat('MMM d, yyyy').format(cleanDate)}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tx = widget.transaction;
+
+    if (!tx.hasDelivery) {
+      return InkWell(
+        onTap: _isUpdating ? null : _pickDeliveryDate,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: AppTheme.subtleSurface(context),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.borderColor(context)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.local_shipping_outlined,
+                size: 18,
+                color: AppTheme.mutedText(context),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'No customer delivery scheduled',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.mutedText(context),
+                  ),
+                ),
+              ),
+              if (_isUpdating)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                const Text(
+                  'Schedule',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.accentIndigo,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isDelivered = tx.isDeliveryCompleted;
+    final accent = isDelivered ? AppTheme.accentTeal : AppTheme.accentIndigo;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isDelivered
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.local_shipping_outlined,
+                size: 16,
+                color: accent,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'CUSTOMER DELIVERY',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: accent,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  isDelivered ? 'DELIVERED' : 'SCHEDULED',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            DateFormat('EEE, MMM d, yyyy').format(tx.deliveryDate!),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (!isDelivered)
+                ElevatedButton.icon(
+                  onPressed: _isUpdating
+                      ? null
+                      : () => _updateDelivery(
+                            deliveryStatus: 'delivered',
+                            successMessage: 'Order marked as delivered',
+                          ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.accentTeal,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    elevation: 0,
+                  ),
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: const Text(
+                    'Mark Delivered',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: _isUpdating
+                      ? null
+                      : () => _updateDelivery(
+                            deliveryStatus: 'scheduled',
+                            successMessage: 'Delivery marked as scheduled',
+                          ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.undo_rounded, size: 15),
+                  label: const Text(
+                    'Mark Scheduled',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              OutlinedButton.icon(
+                onPressed: _isUpdating ? null : _pickDeliveryDate,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                icon: const Icon(Icons.calendar_today_outlined, size: 14),
+                label: const Text(
+                  'Edit Date',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton(
+                onPressed: _isUpdating
+                    ? null
+                    : () => _updateDelivery(
+                          clearDeliveryDate: true,
+                          successMessage: 'Delivery date removed',
+                        ),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.accentRose,
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text(
+                  'Remove',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

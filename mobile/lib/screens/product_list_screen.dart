@@ -9,6 +9,7 @@ import '../models/product.dart';
 import '../providers/auth_provider.dart';
 import '../providers/product_provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/stock_movement_provider.dart';
 import '../services/pdf_service.dart';
 import '../widgets/app_toast.dart';
 import '../widgets/product_image_view.dart';
@@ -739,6 +740,1010 @@ class _ProductListScreenState extends State<ProductListScreen> {
     });
   }
 
+  StockMovementProvider? _maybeStockMovementProvider(
+    BuildContext context, {
+    bool listen = false,
+  }) {
+    try {
+      return Provider.of<StockMovementProvider>(context, listen: listen);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  Future<void> _showRecordDeliverySheet(
+    BuildContext context,
+    List<Product> allProducts, {
+    Product? initialProduct,
+  }) async {
+    final stockProvider = _maybeStockMovementProvider(context);
+    if (stockProvider == null) {
+      AppToast.show(
+        context,
+        message: 'Delivery log service is not available.',
+        isError: true,
+      );
+      return;
+    }
+
+    final validProducts = allProducts.where((p) => p.id != null).toList();
+    if (validProducts.isEmpty) {
+      AppToast.show(
+        context,
+        message: 'Add a product first before recording a delivery.',
+        isError: true,
+      );
+      return;
+    }
+
+    Product selectedProduct =
+        initialProduct ?? validProducts.first;
+    final qtyController = TextEditingController();
+    final supplierController = TextEditingController();
+    final unitCostController = TextEditingController(
+      text: selectedProduct.costPrice != null
+          ? (selectedProduct.costPrice! % 1 == 0
+                ? selectedProduct.costPrice!.toStringAsFixed(0)
+                : selectedProduct.costPrice!.toString())
+          : '',
+    );
+    final notesController = TextEditingController();
+    DateTime deliveryDate = DateTime.now();
+    bool updateCostPrice = selectedProduct.costPrice == null;
+    bool isSaving = false;
+    String? errorText;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            final theme = Theme.of(modalCtx);
+            final isDecimalUnit = const ['kg', 'g', 'liter', 'meter'].contains(
+              selectedProduct.unit,
+            );
+            final quickSteps = isDecimalUnit
+                ? const [1.0, 5.0, 10.0, 25.0]
+                : const [5.0, 10.0, 20.0, 50.0];
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final yesterday = DateTime(now.year, now.month, now.day - 1);
+            final selectedDay = DateTime(
+              deliveryDate.year,
+              deliveryDate.month,
+              deliveryDate.day,
+            );
+
+            Future<void> submit() async {
+              if (isSaving) return;
+              final qty = double.tryParse(qtyController.text.trim());
+              if (qty == null || qty <= 0) {
+                setModalState(() => errorText = 'Enter a valid quantity > 0.');
+                return;
+              }
+              final rawCost = unitCostController.text.trim();
+              final parsedCost = rawCost.isEmpty
+                  ? null
+                  : double.tryParse(rawCost);
+              if (rawCost.isNotEmpty && (parsedCost == null || parsedCost < 0)) {
+                setModalState(() => errorText = 'Enter a valid unit cost.');
+                return;
+              }
+
+              setModalState(() {
+                isSaving = true;
+                errorText = null;
+              });
+
+              try {
+                final updatedProduct = await stockProvider.recordDelivery(
+                  productId: selectedProduct.id!,
+                  quantity: qty,
+                  deliveryDate: deliveryDate,
+                  unitCost: parsedCost,
+                  updateCostPrice: parsedCost != null && updateCostPrice,
+                  supplierName: supplierController.text.trim(),
+                  notes: notesController.text.trim(),
+                );
+                if (updatedProduct != null && context.mounted) {
+                  context
+                      .read<ProductProvider>()
+                      .applyUpdatedProduct(updatedProduct);
+                }
+                if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                if (context.mounted) {
+                  HapticFeedback.mediumImpact();
+                  AppToast.show(
+                    context,
+                    message:
+                        'Recorded +${formatQuantity(qty)} ${selectedProduct.unit} delivery for ${selectedProduct.name}',
+                  );
+                }
+              } catch (e) {
+                if (modalCtx.mounted) {
+                  setModalState(() {
+                    isSaving = false;
+                    errorText = e.toString().replaceFirst('Exception: ', '');
+                  });
+                }
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 520,
+                    maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.90,
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: theme.cardTheme.color,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
+                      border: Border.all(color: AppTheme.borderColor(sheetCtx)),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 36,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.borderColor(sheetCtx),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.accentTeal.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(
+                                    Icons.local_shipping_outlined,
+                                    color: AppTheme.accentTeal,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Record Stock Delivery',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Restock inventory & log supplier delivery date',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () =>
+                                      Navigator.of(sheetCtx).pop(),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Product picker or locked product summary
+                            if (initialProduct != null)
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.subtleSurface(sheetCtx),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: AppTheme.borderColor(sheetCtx),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            selectedProduct.name,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14.5,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Current stock: ${selectedProduct.formattedStock}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: AppTheme.mutedText(
+                                                sheetCtx,
+                                              ),
+                                              fontFeatures:
+                                                  AppTheme.tabularFigures,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              DropdownButtonFormField<int>(
+                                initialValue: selectedProduct.id,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Product',
+                                  prefixIcon: Icon(Icons.inventory_2_outlined),
+                                ),
+                                items: validProducts
+                                    .map(
+                                      (p) => DropdownMenuItem<int>(
+                                        value: p.id,
+                                        child: Text(
+                                          '${p.name} (${p.formattedStock})',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val == null) return;
+                                  final picked = validProducts.firstWhere(
+                                    (p) => p.id == val,
+                                  );
+                                  setModalState(() {
+                                    selectedProduct = picked;
+                                    unitCostController.text =
+                                        picked.costPrice != null
+                                            ? (picked.costPrice! % 1 == 0
+                                                  ? picked.costPrice!
+                                                        .toStringAsFixed(0)
+                                                  : picked.costPrice!
+                                                        .toString())
+                                            : '';
+                                    updateCostPrice = picked.costPrice == null;
+                                  });
+                                },
+                              ),
+                            const SizedBox(height: 12),
+
+                            // Quantity Delivered
+                            TextField(
+                              controller: qtyController,
+                              autofocus: initialProduct != null,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: InputDecoration(
+                                labelText:
+                                    'Quantity Delivered (${selectedProduct.unit})',
+                                hintText: 'e.g. 20',
+                                prefixIcon: const Icon(
+                                  Icons.add_box_outlined,
+                                  color: AppTheme.accentTeal,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: quickSteps.map((step) {
+                                return ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text('+${formatQuantity(step)}'),
+                                  labelStyle: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.accentTeal,
+                                    fontFeatures: AppTheme.tabularFigures,
+                                  ),
+                                  side: BorderSide(
+                                    color: AppTheme.accentTeal.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                  ),
+                                  backgroundColor: AppTheme.accentTeal
+                                      .withValues(alpha: 0.08),
+                                  onPressed: () {
+                                    final current =
+                                        double.tryParse(
+                                          qtyController.text.trim(),
+                                        ) ??
+                                        0.0;
+                                    qtyController.text = formatQuantity(
+                                      current + step,
+                                    );
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Delivery Date Picker + Quick Chips
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: modalCtx,
+                                  initialDate: deliveryDate,
+                                  firstDate: DateTime(2020),
+                                  lastDate: now.add(const Duration(days: 365)),
+                                );
+                                if (picked != null) {
+                                  setModalState(
+                                    () => deliveryDate = DateTime(
+                                      picked.year,
+                                      picked.month,
+                                      picked.day,
+                                    ),
+                                  );
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.subtleSurface(sheetCtx),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: AppTheme.borderColor(sheetCtx),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.calendar_month_rounded,
+                                      size: 18,
+                                      color: AppTheme.accentTeal,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Delivery Date',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: AppTheme.mutedText(
+                                                sheetCtx,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            DateFormat(
+                                              'MMM d, yyyy',
+                                            ).format(deliveryDate),
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Wrap(
+                                      spacing: 6,
+                                      children: [
+                                        ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: const Text('Today'),
+                                          selected: selectedDay == today,
+                                          showCheckmark: false,
+                                          onSelected: (_) => setModalState(
+                                            () => deliveryDate = today,
+                                          ),
+                                          selectedColor: AppTheme.accentTeal,
+                                          labelStyle: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: selectedDay == today
+                                                ? Colors.white
+                                                : theme.colorScheme.onSurface,
+                                          ),
+                                        ),
+                                        ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: const Text('Yesterday'),
+                                          selected: selectedDay == yesterday,
+                                          showCheckmark: false,
+                                          onSelected: (_) => setModalState(
+                                            () => deliveryDate = yesterday,
+                                          ),
+                                          selectedColor: AppTheme.accentTeal,
+                                          labelStyle: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: selectedDay == yesterday
+                                                ? Colors.white
+                                                : theme.colorScheme.onSurface,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Optional Supplier & Unit Cost
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: supplierController,
+                                    textCapitalization:
+                                        TextCapitalization.words,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Supplier (Optional)',
+                                      hintText: 'Distributor',
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextField(
+                                    controller: unitCostController,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    decoration: const InputDecoration(
+                                      labelText: 'Unit Cost ₱ (Opt.)',
+                                      hintText: '0.00',
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            CheckboxListTile(
+                              value: updateCostPrice,
+                              onChanged: (v) => setModalState(
+                                () => updateCostPrice = v ?? false,
+                              ),
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              activeColor: AppTheme.accentTeal,
+                              title: const Text(
+                                'Update product cost price from unit cost',
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                            TextField(
+                              controller: notesController,
+                              decoration: const InputDecoration(
+                                labelText: 'Notes / Invoice # (Optional)',
+                                isDense: true,
+                              ),
+                            ),
+
+                            if (errorText != null) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                errorText!,
+                                style: const TextStyle(
+                                  color: AppTheme.accentRose,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+
+                            ElevatedButton.icon(
+                              onPressed: isSaving ? null : submit,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.accentTeal,
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(double.infinity, 46),
+                              ),
+                              icon: isSaving
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.check_rounded, size: 18),
+                              label: Text(
+                                isSaving
+                                    ? 'Recording Delivery...'
+                                    : 'Save Stock Delivery',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    qtyController.dispose();
+    supplierController.dispose();
+    unitCostController.dispose();
+    notesController.dispose();
+  }
+
+  Future<void> _showDeliveriesLogSheet(
+    BuildContext context,
+    List<Product> allProducts,
+  ) async {
+    final stockProvider = _maybeStockMovementProvider(context);
+    if (stockProvider == null) return;
+    stockProvider.fetchMovements();
+
+    bool deliveriesOnly = true;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            final theme = Theme.of(modalCtx);
+            return AnimatedBuilder(
+              animation: stockProvider,
+              builder: (ctx, _) {
+                final items = deliveriesOnly
+                    ? stockProvider.deliveries
+                    : stockProvider.movements;
+
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 560,
+                      maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: theme.cardTheme.color,
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(24),
+                        ),
+                        border: Border.all(
+                          color: AppTheme.borderColor(sheetCtx),
+                        ),
+                      ),
+                      child: SafeArea(
+                        top: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 10),
+                            Container(
+                              width: 36,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: AppTheme.borderColor(sheetCtx),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                20,
+                                14,
+                                12,
+                                10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.accentTeal.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Icon(
+                                      Icons.local_shipping_outlined,
+                                      color: AppTheme.accentTeal,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  const Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Supplier Deliveries',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Stock restocks & inventory adjustments',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.close_rounded),
+                                    onPressed: () =>
+                                        Navigator.of(sheetCtx).pop(),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    children: [
+                                      ChoiceChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: const Text('Deliveries'),
+                                        selected: deliveriesOnly,
+                                        showCheckmark: false,
+                                        selectedColor: AppTheme.accentTeal,
+                                        labelStyle: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: deliveriesOnly
+                                              ? Colors.white
+                                              : theme.colorScheme.onSurface,
+                                        ),
+                                        onSelected: (_) => setModalState(
+                                          () => deliveriesOnly = true,
+                                        ),
+                                      ),
+                                      ChoiceChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: const Text('All Logs'),
+                                        selected: !deliveriesOnly,
+                                        showCheckmark: false,
+                                        selectedColor: AppTheme.accentIndigo,
+                                        labelStyle: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: !deliveriesOnly
+                                              ? Colors.white
+                                              : theme.colorScheme.onSurface,
+                                        ),
+                                        onSelected: (_) => setModalState(
+                                          () => deliveriesOnly = false,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  ElevatedButton.icon(
+                                    onPressed: allProducts.isEmpty
+                                        ? null
+                                        : () {
+                                            Navigator.of(sheetCtx).pop();
+                                            _showRecordDeliverySheet(
+                                              context,
+                                              allProducts,
+                                            );
+                                          },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppTheme.accentTeal,
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(0, 36),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.add_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text(
+                                      'Record Delivery',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            if (stockProvider.isLoading && items.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.all(28),
+                                child: CircularProgressIndicator(
+                                  color: AppTheme.accentTeal,
+                                ),
+                              )
+                            else if (items.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.local_shipping_outlined,
+                                      size: 36,
+                                      color: AppTheme.mutedText(sheetCtx),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'No stock deliveries logged yet',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Record incoming deliveries to track supplier dates and accurate Beginning/Ending stock.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppTheme.mutedText(sheetCtx),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              Flexible(
+                                child: ListView.separated(
+                                  shrinkWrap: true,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    12,
+                                    20,
+                                    20,
+                                  ),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (ctx, index) {
+                                    final m = items[index];
+                                    final isPositive = m.quantity >= 0;
+                                    final badgeColor = m.isDelivery
+                                        ? AppTheme.accentTeal
+                                        : (isPositive
+                                              ? AppTheme.accentIndigo
+                                              : AppTheme.accentRose);
+                                    final unitSuffix =
+                                        (m.productUnit != null &&
+                                            m.productUnit!.trim().isNotEmpty)
+                                        ? ' ${m.productUnit!.trim()}'
+                                        : '';
+                                    final qtyText =
+                                        '${isPositive ? '+' : '-'}${formatQuantity(m.quantity.abs())}$unitSuffix';
+
+                                    return Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.subtleSurface(ctx),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: AppTheme.borderColor(ctx),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  m.productName ??
+                                                      'Product #${m.productId}',
+                                                  style: const TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Wrap(
+                                                  spacing: 6,
+                                                  runSpacing: 2,
+                                                  children: [
+                                                    Text(
+                                                      DateFormat(
+                                                        'MMM d, yyyy',
+                                                      ).format(m.deliveryDate),
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color:
+                                                            AppTheme.mutedText(
+                                                              ctx,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    if (m.supplierName != null &&
+                                                        m.supplierName!
+                                                            .trim()
+                                                            .isNotEmpty)
+                                                      Text(
+                                                        '· ${m.supplierName!}',
+                                                        style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          color:
+                                                              AppTheme.mutedText(
+                                                                ctx,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                                if (m.stockBefore != null &&
+                                                    m.stockAfter != null) ...[
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    'Stock: ${formatQuantity(m.stockBefore!)} → ${formatQuantity(m.stockAfter!)}$unitSuffix',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      color: AppTheme.mutedText(
+                                                        ctx,
+                                                      ),
+                                                      fontFeatures:
+                                                          AppTheme.tabularFigures,
+                                                    ),
+                                                  ),
+                                                ],
+                                                if (m.notes != null &&
+                                                    m.notes!
+                                                        .trim()
+                                                        .isNotEmpty) ...[
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    m.notes!,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontStyle:
+                                                          FontStyle.italic,
+                                                      color: AppTheme.mutedText(
+                                                        ctx,
+                                                      ),
+                                                    ),
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: badgeColor.withValues(
+                                                    alpha: 0.12,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(20),
+                                                ),
+                                                child: Text(
+                                                  qtyText,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: badgeColor,
+                                                    fontFeatures:
+                                                        AppTheme.tabularFigures,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                m.isDelivery
+                                                    ? 'DELIVERY'
+                                                    : 'ADJUST',
+                                                style: TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 0.4,
+                                                  color: AppTheme.mutedText(
+                                                    ctx,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -757,6 +1762,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
     final inStockCount = allProducts.where((p) => p.stock > 5).length;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isCompact = screenWidth < 360;
+    final useCompactActions = screenWidth < 540;
     final horizontalPadding = isCompact ? 12.0 : 20.0;
     final isWide = screenWidth >= 760;
 
@@ -815,6 +1821,51 @@ class _ProductListScreenState extends State<ProductListScreen> {
                     ],
                   ),
                   actions: [
+                    if (useCompactActions)
+                      IconButton(
+                        tooltip: 'Supplier Deliveries',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: allProducts.isEmpty
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                _showDeliveriesLogSheet(context, allProducts);
+                              },
+                        icon: const Icon(
+                          Icons.local_shipping_outlined,
+                          color: AppTheme.accentTeal,
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4, left: 4),
+                        child: OutlinedButton.icon(
+                          onPressed: allProducts.isEmpty
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  _showDeliveriesLogSheet(context, allProducts);
+                                },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: Size(0, isWide ? 42 : 38),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: isWide ? 14 : 10,
+                              vertical: 8,
+                            ),
+                            foregroundColor: AppTheme.accentTeal,
+                            side: BorderSide(
+                              color: AppTheme.accentTeal.withValues(
+                                alpha: 0.35,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.local_shipping_outlined,
+                            size: 18,
+                          ),
+                          label: Text(isWide ? 'Deliveries' : 'Stock In'),
+                        ),
+                      ),
                     PopupMenuButton<InventorySort>(
                       tooltip: 'Sort products',
                       initialValue: _sortBy,
@@ -845,9 +1896,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
                         ),
                       ],
                     ),
-                    if (isCompact)
+                    if (useCompactActions)
                       IconButton(
                         tooltip: 'Export PDF',
+                        visualDensity: VisualDensity.compact,
                         onPressed: allProducts.isEmpty
                             ? null
                             : () {
@@ -916,7 +1968,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           label: const Text('Add Product'),
                         ),
                       )
-                    else if (isCompact)
+                    else if (useCompactActions)
                       const SizedBox(width: 4),
                   ],
                 ),
@@ -1121,7 +2173,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                         maxCrossAxisExtent:
                             MediaQuery.sizeOf(context).width >= 1140 ? 420 : 480,
-                        mainAxisExtent: 112,
+                        mainAxisExtent: 120,
                         crossAxisSpacing: 12,
                         mainAxisSpacing: 12,
                       ),
@@ -1132,6 +2184,11 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             product: product,
                             onEdit: () => _navigateToEdit(context, product),
                             onDelete: () => _confirmDelete(context, product),
+                            onRecordDelivery: () => _showRecordDeliverySheet(
+                              context,
+                              allProducts,
+                              initialProduct: product,
+                            ),
                           );
                         },
                         childCount: filtered.length,
@@ -1151,6 +2208,11 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               product: product,
                               onEdit: () => _navigateToEdit(context, product),
                               onDelete: () => _confirmDelete(context, product),
+                              onRecordDelivery: () => _showRecordDeliverySheet(
+                                context,
+                                allProducts,
+                                initialProduct: product,
+                              ),
                             ),
                           );
                         },
@@ -1366,11 +2428,13 @@ class _InventoryProductCard extends StatelessWidget {
   final Product product;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onRecordDelivery;
 
   const _InventoryProductCard({
     required this.product,
     required this.onEdit,
     required this.onDelete,
+    this.onRecordDelivery,
   });
 
   @override
@@ -1486,6 +2550,30 @@ class _InventoryProductCard extends StatelessWidget {
                               color: AppTheme.mutedText(context),
                             ),
                           ],
+                          if (product.lastDeliveryDate != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.local_shipping_outlined,
+                                  size: 11.5,
+                                  color: AppTheme.accentTeal,
+                                ),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: Text(
+                                    'Del: ${DateFormat('MMM d').format(product.lastDeliveryDate!)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.accentTeal,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                         ],
                       ),
                     ],
@@ -1562,14 +2650,31 @@ class _InventoryProductCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                   ),
                   onSelected: (value) {
-                    if (value == 'edit') {
+                    if (value == 'delivery') {
+                      onRecordDelivery?.call();
+                    } else if (value == 'edit') {
                       onEdit();
                     } else if (value == 'delete') {
                       onDelete();
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
+                  itemBuilder: (_) => [
+                    if (onRecordDelivery != null)
+                      const PopupMenuItem(
+                        value: 'delivery',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.local_shipping_outlined,
+                              size: 18,
+                              color: AppTheme.accentTeal,
+                            ),
+                            SizedBox(width: 10),
+                            Text('Record Delivery'),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuItem(
                       value: 'edit',
                       child: Row(
                         children: [
@@ -1579,7 +2684,7 @@ class _InventoryProductCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    PopupMenuItem(
+                    const PopupMenuItem(
                       value: 'delete',
                       child: Row(
                         children: [

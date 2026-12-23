@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/product.dart';
+import '../models/stock_movement.dart';
 import '../models/transaction.dart';
 import '../services/api_service.dart';
 
@@ -178,6 +179,7 @@ class CartProvider with ChangeNotifier {
     double cashReceived = 0.0,
     String paymentMethod = 'cash',
     String? customerName,
+    DateTime? deliveryDate,
   }) async {
     _lastError = null;
     if (_items.isEmpty || _userId == null) return null;
@@ -196,7 +198,7 @@ class CartProvider with ChangeNotifier {
     }).toList();
 
     try {
-      final res = await ApiService.instance.createTransaction({
+      final payload = <String, dynamic>{
         'total_amount': finalTotal,
         'discount': discount,
         'cash_received': cashReceived,
@@ -205,7 +207,13 @@ class CartProvider with ChangeNotifier {
         'customer_name': customerName,
         'date': DateTime.now().toUtc().toIso8601String(),
         'items': payloadItems,
-      });
+      };
+      if (deliveryDate != null) {
+        payload['delivery_date'] = formatDateOnly(deliveryDate);
+        payload['delivery_status'] = 'scheduled';
+      }
+
+      final res = await ApiService.instance.createTransaction(payload);
 
       final txJson = res['transaction'] is Map
           ? Map<String, dynamic>.from(res['transaction'] as Map)

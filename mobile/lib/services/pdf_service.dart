@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import '../models/stock_movement.dart';
 import '../models/transaction.dart';
 import '../models/user.dart';
 import '../models/product.dart';
@@ -358,6 +359,19 @@ class PdfService {
             children: [
               pw.Text('Customer', style: bold),
               pw.Text(cleanCustomer, style: bold),
+            ],
+          ),
+        ],
+        if (transaction.hasDelivery) ...[
+          pw.SizedBox(height: spacing * 0.4),
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text('Delivery', style: bold),
+              pw.Text(
+                '${DateFormat('MMM dd, yyyy').format(transaction.deliveryDate!)}${transaction.isDeliveryCompleted ? ' (Done)' : ''}',
+                style: bold,
+              ),
             ],
           ),
         ],
@@ -715,6 +729,7 @@ class PdfService {
     final moneyFmt = NumberFormat('#,##0.00');
     final total = transactions.fold(0.0, (sum, t) => sum + t.totalAmount);
     final hasProfitData = transactions.any((t) => t.totalProfit != null);
+    final hasDeliveryData = transactions.any((t) => t.hasDelivery);
     final totalProfit = transactions.fold(
       0.0,
       (sum, t) => sum + (t.totalProfit ?? 0.0),
@@ -868,8 +883,10 @@ class PdfService {
                 0: pw.Alignment.centerLeft,
                 1: pw.Alignment.centerLeft,
                 2: pw.Alignment.center,
-                3: pw.Alignment.centerRight,
-                if (hasProfitData) 4: pw.Alignment.centerRight,
+                if (hasDeliveryData) 3: pw.Alignment.centerLeft,
+                (hasDeliveryData ? 4 : 3): pw.Alignment.centerRight,
+                if (hasProfitData)
+                  (hasDeliveryData ? 5 : 4): pw.Alignment.centerRight,
               },
               headerAlignment: pw.Alignment.centerLeft,
               data: <List<String>>[
@@ -877,6 +894,7 @@ class PdfService {
                   'Order #',
                   'Date & Time',
                   'Payment',
+                  if (hasDeliveryData) 'Delivery',
                   'Amount',
                   if (hasProfitData) 'Profit',
                 ],
@@ -885,6 +903,10 @@ class PdfService {
                     '#${t.displayOrderNumber ?? t.id}',
                     DateFormat('MMM d, yyyy - h:mm a').format(t.date),
                     t.paymentMethod.toUpperCase(),
+                    if (hasDeliveryData)
+                      t.hasDelivery
+                          ? '${DateFormat('MMM d').format(t.deliveryDate!)} (${t.isDeliveryCompleted ? 'Done' : 'Sched.'})'
+                          : '-',
                     formatMoney(t.totalAmount),
                     if (hasProfitData)
                       t.totalProfit != null
@@ -932,7 +954,8 @@ class PdfService {
 
   /// Builds an A4 PDF byte buffer for the Best Sellers product leaderboard
   /// (Daily, Weekly, Monthly, Yearly, or All Time), including revenue, units
-  /// sold, remaining inventory stock, and estimated profit when cost data exists.
+  /// sold, Beginning/Delivered/Ending stock flow (when provided), remaining
+  /// inventory stock, and estimated profit when cost data exists.
   static Future<Uint8List> buildBestSellersReportPdfBytes({
     required List<Map<String, dynamic>> items,
     required String periodTypeLabel,
@@ -942,6 +965,7 @@ class PdfService {
     required String storeAddress,
     String? storePhone,
     Map<int, Product> productsById = const {},
+    Map<int, ProductStockFlow> stockFlowsByProductId = const {},
   }) async {
     await _loadFonts();
 
@@ -993,21 +1017,35 @@ class PdfService {
     String formatSignedMoney(double value) =>
         '${value < 0 ? '-' : '+'}$currency${moneyFmt.format(value.abs())}';
 
-    final tableHeaders = <String>[
-      '#',
-      'Product',
-      'Category',
-      'Sold',
-      'Stock Left',
-      'Revenue',
-      if (hasProfitData) 'Profit',
-    ];
+    final hasStockFlow = stockFlowsByProductId.isNotEmpty;
+
+    final tableHeaders = hasStockFlow
+        ? <String>[
+            '#',
+            'Product',
+            'Beg.',
+            'Del.',
+            'Sold',
+            'End.',
+            'Revenue',
+            if (hasProfitData) 'Profit',
+          ]
+        : <String>[
+            '#',
+            'Product',
+            'Category',
+            'Sold',
+            'Stock Left',
+            'Revenue',
+            if (hasProfitData) 'Profit',
+          ];
 
     final tableRows = <List<String>>[];
     for (int i = 0; i < items.length; i++) {
       final item = items[i];
       final productId = (item['product_id'] as num?)?.toInt() ?? 0;
       final product = productId > 0 ? productsById[productId] : null;
+      final flow = productId > 0 ? stockFlowsByProductId[productId] : null;
       final name = _clean((item['name'] ?? 'Item').toString());
       final rawCat = (item['category'] ?? product?.category)?.toString().trim();
       final category = (rawCat != null && rawCat.isNotEmpty)
@@ -1027,46 +1065,99 @@ class PdfService {
           ? ((item['total_profit'] as num?)?.toDouble() ?? 0.0)
           : null;
 
-      tableRows.add([
-        '${i + 1}',
-        name,
-        category,
-        '${formatQuantity(sold)}$unitSuffix',
-        stockText,
-        formatMoney(revenue),
-        if (hasProfitData)
-          itemProfit != null ? formatSignedMoney(itemProfit) : '-',
-      ]);
+      if (hasStockFlow) {
+        final nameWithCat = category != '-' ? '$name ($category)' : name;
+        tableRows.add([
+          '${i + 1}',
+          nameWithCat,
+          flow != null ? formatQuantity(flow.beginningStock) : '-',
+          flow != null && flow.deliveredQty > 0
+              ? '+${formatQuantity(flow.deliveredQty)}'
+              : '-',
+          formatQuantity(sold),
+          flow != null
+              ? (flow.endingStock <= 0
+                    ? '0 (Out)'
+                    : formatQuantity(flow.endingStock))
+              : stockText,
+          formatMoney(revenue),
+          if (hasProfitData)
+            itemProfit != null ? formatSignedMoney(itemProfit) : '-',
+        ]);
+      } else {
+        tableRows.add([
+          '${i + 1}',
+          name,
+          category,
+          '${formatQuantity(sold)}$unitSuffix',
+          stockText,
+          formatMoney(revenue),
+          if (hasProfitData)
+            itemProfit != null ? formatSignedMoney(itemProfit) : '-',
+        ]);
+      }
     }
 
-    final columnWidths = hasProfitData
-        ? <int, pw.TableColumnWidth>{
-            0: const pw.FixedColumnWidth(26),
-            1: const pw.FlexColumnWidth(2.6),
-            2: const pw.FlexColumnWidth(1.5),
-            3: const pw.FlexColumnWidth(1.1),
-            4: const pw.FlexColumnWidth(1.2),
-            5: const pw.FlexColumnWidth(1.4),
-            6: const pw.FlexColumnWidth(1.3),
-          }
-        : <int, pw.TableColumnWidth>{
-            0: const pw.FixedColumnWidth(28),
-            1: const pw.FlexColumnWidth(3.0),
-            2: const pw.FlexColumnWidth(1.7),
-            3: const pw.FlexColumnWidth(1.2),
-            4: const pw.FlexColumnWidth(1.3),
-            5: const pw.FlexColumnWidth(1.5),
-          };
+    final columnWidths = hasStockFlow
+        ? (hasProfitData
+              ? <int, pw.TableColumnWidth>{
+                  0: const pw.FixedColumnWidth(22),
+                  1: const pw.FlexColumnWidth(2.6),
+                  2: const pw.FlexColumnWidth(0.85),
+                  3: const pw.FlexColumnWidth(0.85),
+                  4: const pw.FlexColumnWidth(0.85),
+                  5: const pw.FlexColumnWidth(0.95),
+                  6: const pw.FlexColumnWidth(1.35),
+                  7: const pw.FlexColumnWidth(1.25),
+                }
+              : <int, pw.TableColumnWidth>{
+                  0: const pw.FixedColumnWidth(24),
+                  1: const pw.FlexColumnWidth(3.0),
+                  2: const pw.FlexColumnWidth(0.95),
+                  3: const pw.FlexColumnWidth(0.95),
+                  4: const pw.FlexColumnWidth(0.95),
+                  5: const pw.FlexColumnWidth(1.05),
+                  6: const pw.FlexColumnWidth(1.45),
+                })
+        : (hasProfitData
+              ? <int, pw.TableColumnWidth>{
+                  0: const pw.FixedColumnWidth(26),
+                  1: const pw.FlexColumnWidth(2.6),
+                  2: const pw.FlexColumnWidth(1.5),
+                  3: const pw.FlexColumnWidth(1.1),
+                  4: const pw.FlexColumnWidth(1.2),
+                  5: const pw.FlexColumnWidth(1.4),
+                  6: const pw.FlexColumnWidth(1.3),
+                }
+              : <int, pw.TableColumnWidth>{
+                  0: const pw.FixedColumnWidth(28),
+                  1: const pw.FlexColumnWidth(3.0),
+                  2: const pw.FlexColumnWidth(1.7),
+                  3: const pw.FlexColumnWidth(1.2),
+                  4: const pw.FlexColumnWidth(1.3),
+                  5: const pw.FlexColumnWidth(1.5),
+                });
 
-    final cellAlignments = <int, pw.Alignment>{
-      0: pw.Alignment.center,
-      1: pw.Alignment.centerLeft,
-      2: pw.Alignment.centerLeft,
-      3: pw.Alignment.centerRight,
-      4: pw.Alignment.centerRight,
-      5: pw.Alignment.centerRight,
-      if (hasProfitData) 6: pw.Alignment.centerRight,
-    };
+    final cellAlignments = hasStockFlow
+        ? <int, pw.Alignment>{
+            0: pw.Alignment.center,
+            1: pw.Alignment.centerLeft,
+            2: pw.Alignment.centerRight,
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.centerRight,
+            5: pw.Alignment.centerRight,
+            6: pw.Alignment.centerRight,
+            if (hasProfitData) 7: pw.Alignment.centerRight,
+          }
+        : <int, pw.Alignment>{
+            0: pw.Alignment.center,
+            1: pw.Alignment.centerLeft,
+            2: pw.Alignment.centerLeft,
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.centerRight,
+            5: pw.Alignment.centerRight,
+            if (hasProfitData) 6: pw.Alignment.centerRight,
+          };
 
     pw.Widget buildSummaryBox({
       required String label,
@@ -1386,6 +1477,7 @@ class PdfService {
     required String storeAddress,
     String? storePhone,
     Map<int, Product> productsById = const {},
+    Map<int, ProductStockFlow> stockFlowsByProductId = const {},
     String? fileName,
   }) async {
     final safeName = fileName ??
@@ -1402,6 +1494,7 @@ class PdfService {
         storeAddress: storeAddress,
         storePhone: storePhone,
         productsById: productsById,
+        stockFlowsByProductId: stockFlowsByProductId,
       ),
     );
   }
@@ -1418,6 +1511,7 @@ class PdfService {
     required String storeAddress,
     String? storePhone,
     Map<int, Product> productsById = const {},
+    Map<int, ProductStockFlow> stockFlowsByProductId = const {},
     String? fileName,
   }) async {
     final safeName = fileName ??
@@ -1431,6 +1525,7 @@ class PdfService {
       storeAddress: storeAddress,
       storePhone: storePhone,
       productsById: productsById,
+      stockFlowsByProductId: stockFlowsByProductId,
     );
 
     final isDesktop =

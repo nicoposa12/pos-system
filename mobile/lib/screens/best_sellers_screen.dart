@@ -6,9 +6,11 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../core/app_theme.dart';
 import '../models/product.dart';
+import '../models/stock_movement.dart';
 import '../models/transaction.dart';
 import '../providers/product_provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/stock_movement_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../services/pdf_service.dart';
 import '../widgets/app_toast.dart';
@@ -44,6 +46,17 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
   late final TextEditingController _searchController;
   String _searchQuery = '';
 
+  StockMovementProvider? _maybeStockMovementProvider(
+    BuildContext context, {
+    bool listen = false,
+  }) {
+    try {
+      return Provider.of<StockMovementProvider>(context, listen: listen);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +66,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
       if (!mounted) return;
       context.read<TransactionProvider>().fetchTransactions();
       context.read<ProductProvider>().fetchProducts(silent: true);
+      _maybeStockMovementProvider(context)?.fetchMovements(silent: true);
     });
   }
 
@@ -92,6 +106,66 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
 
   bool _isSameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
+
+  ({DateTime? startDay, DateTime? endDay}) _periodBoundsFor(
+    BestSellersPeriod period,
+  ) {
+    switch (period) {
+      case BestSellersPeriod.all:
+        return (startDay: null, endDay: null);
+      case BestSellersPeriod.daily:
+        final d = DateTime(
+          _selectedDate.year,
+          _selectedDate.month,
+          _selectedDate.day,
+        );
+        return (startDay: d, endDay: d);
+      case BestSellersPeriod.weekly:
+        final start = DateTime(
+          _selectedWeekStart.year,
+          _selectedWeekStart.month,
+          _selectedWeekStart.day,
+        );
+        return (startDay: start, endDay: endOfCalendarWeek(start));
+      case BestSellersPeriod.monthly:
+        final start = DateTime(_selectedMonth.year, _selectedMonth.month, 1);
+        final end = DateTime(_selectedMonth.year, _selectedMonth.month + 1, 0);
+        return (startDay: start, endDay: end);
+      case BestSellersPeriod.yearly:
+        return (
+          startDay: DateTime(_selectedYear, 1, 1),
+          endDay: DateTime(_selectedYear, 12, 31),
+        );
+    }
+  }
+
+  Map<int, ProductStockFlow> _computeStockFlows({
+    required BestSellersPeriod period,
+    required List<Map<String, dynamic>> items,
+    required Map<int, Product> productsById,
+    required List<SaleTransaction> allTransactions,
+    required List<StockMovement> allMovements,
+  }) {
+    final bounds = _periodBoundsFor(period);
+    final flows = <int, ProductStockFlow>{};
+    for (final item in items) {
+      final productId = (item['product_id'] as num?)?.toInt() ?? 0;
+      if (productId <= 0) continue;
+      final product = productsById[productId];
+      if (product == null) continue;
+      final sold = (item['total_sold'] as num?)?.toDouble() ?? 0.0;
+      flows[productId] = computeProductStockFlow(
+        productId: productId,
+        currentStock: product.stock,
+        periodSoldQty: sold,
+        allTransactions: allTransactions,
+        allMovements: allMovements,
+        periodStartDay: bounds.startDay,
+        periodEndDay: bounds.endDay,
+      );
+    }
+    return flows;
+  }
 
   bool get _hasCustomPicker => _period != BestSellersPeriod.all;
 
@@ -363,6 +437,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
     required BuildContext context,
     required TransactionProvider txProvider,
     required Map<int, Product> productsById,
+    required List<StockMovement> stockMovements,
   }) async {
     final now = DateTime.now();
     BestSellersPeriod exportPeriod =
@@ -471,6 +546,13 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                 final periodType = _periodTypeLabel(exportPeriod);
                 final periodRange = _periodSummaryLabelFor(exportPeriod, now);
                 final fileName = _exportFileName(exportPeriod);
+                final exportStockFlows = _computeStockFlows(
+                  period: exportPeriod,
+                  items: filteredExportItems,
+                  productsById: productsById,
+                  allTransactions: txProvider.transactions,
+                  allMovements: stockMovements,
+                );
 
                 if (saveToFile) {
                   final saved = await PdfService.saveOrShareBestSellersReport(
@@ -482,6 +564,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     productsById: productsById,
+                    stockFlowsByProductId: exportStockFlows,
                     fileName: fileName,
                   );
                   if (saved != null && modalCtx.mounted) {
@@ -506,6 +589,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     productsById: productsById,
+                    stockFlowsByProductId: exportStockFlows,
                     fileName: fileName,
                   );
                 }
@@ -931,7 +1015,13 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
     final theme = Theme.of(context);
     final txProvider = context.watch<TransactionProvider>();
     final productProvider = context.watch<ProductProvider>();
+    final stockProvider = _maybeStockMovementProvider(context, listen: true);
+    final stockMovements = stockProvider?.movements ?? const <StockMovement>[];
     final now = DateTime.now();
+    final todayDay = DateTime(now.year, now.month, now.day);
+    final activeBounds = _periodBoundsFor(_period);
+    final isHistoricalPeriod =
+        activeBounds.endDay != null && activeBounds.endDay!.isBefore(todayDay);
 
     final productsById = <int, Product>{
       for (final p in productProvider.allProducts)
@@ -995,6 +1085,14 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
     }
     if (maxMetric <= 0) maxMetric = 1.0;
 
+    final stockFlowsByProductId = _computeStockFlows(
+      period: _period,
+      items: displayed,
+      productsById: productsById,
+      allTransactions: txProvider.transactions,
+      allMovements: stockMovements,
+    );
+
     return Scaffold(
       body: RefreshIndicator(
         color: AppTheme.accentOrange,
@@ -1002,6 +1100,8 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
           await Future.wait([
             txProvider.refreshTransactions(),
             productProvider.refreshProducts(),
+            if (stockProvider != null)
+              stockProvider.refreshMovements(silent: true),
           ]);
         },
         child: Center(
@@ -1039,6 +1139,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                                   context: context,
                                   txProvider: txProvider,
                                   productsById: productsById,
+                                  stockMovements: stockMovements,
                                 );
                               },
                         style: OutlinedButton.styleFrom(
@@ -1781,6 +1882,10 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                             ? (revenue / totalRevenue * 100)
                             : 0.0;
 
+                        final stockFlow = productId > 0
+                            ? stockFlowsByProductId[productId]
+                            : null;
+
                         return _BestSellerRowCard(
                           rank: index + 1,
                           name: (item['name'] ?? 'Item').toString(),
@@ -1790,6 +1895,8 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                           imagePath: product?.imagePath,
                           sold: sold,
                           currentStock: product?.stock,
+                          stockFlow: stockFlow,
+                          isHistoricalPeriod: isHistoricalPeriod,
                           revenue: revenue,
                           profit: itemProfit,
                           orderCount:
@@ -1802,6 +1909,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                             context: context,
                             item: item,
                             product: product,
+                            stockFlow: stockFlow,
                             transactions: txProvider.transactions,
                             now: now,
                             periodLabel: _periodSummaryLabel(now),
@@ -1822,6 +1930,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
     required BuildContext context,
     required Map<String, dynamic> item,
     required Product? product,
+    ProductStockFlow? stockFlow,
     required List<SaleTransaction> transactions,
     required DateTime now,
     required String periodLabel,
@@ -2043,14 +2152,16 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
                                     Text(
-                                      'In Stock',
+                                      stockFlow != null ? 'Ending' : 'In Stock',
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: AppTheme.mutedText(sheetCtx),
                                       ),
                                     ),
                                     Text(
-                                      product.formattedStock,
+                                      stockFlow != null
+                                          ? '${formatQuantity(stockFlow.endingStock)}$unitSuffix'
+                                          : product.formattedStock,
                                       style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
@@ -2066,6 +2177,121 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                         ),
                       ),
                     ),
+                    if (stockFlow != null) ...[
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.subtleSurface(sheetCtx),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppTheme.borderColor(sheetCtx),
+                            ),
+                          ),
+                          child: Wrap(
+                            spacing: 14,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Beginning Stock',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppTheme.mutedText(sheetCtx),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${formatQuantity(stockFlow.beginningStock)}$unitSuffix',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: AppTheme.tabularFigures,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (stockFlow.deliveredQty > 0)
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Delivered',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: AppTheme.mutedText(sheetCtx),
+                                      ),
+                                    ),
+                                    Text(
+                                      '+${formatQuantity(stockFlow.deliveredQty)}$unitSuffix',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppTheme.accentTeal,
+                                        fontFeatures: AppTheme.tabularFigures,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Sold',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppTheme.mutedText(sheetCtx),
+                                    ),
+                                  ),
+                                  Text(
+                                    '-${formatQuantity(stockFlow.soldQty)}$unitSuffix',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.accentOrange,
+                                      fontFeatures: AppTheme.tabularFigures,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    'Ending Stock',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppTheme.mutedText(sheetCtx),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${formatQuantity(stockFlow.endingStock)}$unitSuffix',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: stockFlow.endingStock <= 0
+                                          ? AppTheme.accentRose
+                                          : (stockFlow.endingStock <= 5
+                                                ? AppTheme.accentAmber
+                                                : AppTheme.accentTeal),
+                                      fontFeatures: AppTheme.tabularFigures,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     const Divider(height: 1),
                     Flexible(
@@ -2170,6 +2396,8 @@ class _BestSellerRowCard extends StatelessWidget {
   final String? imagePath;
   final double sold;
   final double? currentStock;
+  final ProductStockFlow? stockFlow;
+  final bool isHistoricalPeriod;
   final double revenue;
   final double? profit;
   final int orderCount;
@@ -2186,6 +2414,8 @@ class _BestSellerRowCard extends StatelessWidget {
     required this.imagePath,
     required this.sold,
     this.currentStock,
+    this.stockFlow,
+    this.isHistoricalPeriod = false,
     required this.revenue,
     this.profit,
     required this.orderCount,
@@ -2224,17 +2454,27 @@ class _BestSellerRowCard extends StatelessWidget {
         : '';
     final ordersLabel = '$orderCount ${orderCount == 1 ? 'order' : 'orders'}';
 
-    final bool hasStock = currentStock != null;
-    final bool isOutOfStock = hasStock && currentStock! <= 0;
-    final bool isLowStock = hasStock && currentStock! > 0 && currentStock! <= 5;
+    final double? displayedStock = stockFlow?.endingStock ?? currentStock;
+    final bool hasStock = displayedStock != null;
+    final bool isOutOfStock = hasStock && displayedStock <= 0;
+    final bool isLowStock =
+        hasStock && displayedStock > 0 && displayedStock <= 5;
     final Color stockColor = isOutOfStock
         ? AppTheme.accentRose
         : (isLowStock ? AppTheme.accentAmber : AppTheme.accentTeal);
-    final String stockLabel = isOutOfStock
-        ? 'Out of stock'
-        : isLowStock
-        ? '${formatQuantity(currentStock!)}$unitSuffix left · Low'
-        : '${formatQuantity(currentStock!)}$unitSuffix left';
+    final String stockLabel = !hasStock
+        ? ''
+        : (isHistoricalPeriod
+              ? (isOutOfStock
+                    ? 'End 0 · Out'
+                    : (isLowStock
+                          ? 'End ${formatQuantity(displayedStock)}$unitSuffix · Low'
+                          : 'End ${formatQuantity(displayedStock)}$unitSuffix'))
+              : (isOutOfStock
+                    ? 'Out of stock'
+                    : (isLowStock
+                          ? '${formatQuantity(displayedStock)}$unitSuffix · Low'
+                          : '${formatQuantity(displayedStock)}$unitSuffix left')));
 
     return Container(
       decoration: BoxDecoration(
@@ -2251,7 +2491,7 @@ class _BestSellerRowCard extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: isCompact ? 10 : 14,
-              vertical: 12,
+              vertical: 10,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2323,43 +2563,97 @@ class _BestSellerRowCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                           if (hasStock) ...[
-                            const SizedBox(height: 5),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: stockColor.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 3,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (stockFlow != null)
                                   Container(
-                                    width: 5,
-                                    height: 5,
-                                    decoration: BoxDecoration(
-                                      color: stockColor,
-                                      shape: BoxShape.circle,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5.5,
+                                      vertical: 1.5,
                                     ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Flexible(
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.subtleSurface(context),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: AppTheme.borderColor(context),
+                                      ),
+                                    ),
                                     child: Text(
-                                      stockLabel,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                      'Beg ${formatQuantity(stockFlow!.beginningStock)}',
                                       style: TextStyle(
-                                        fontSize: isCompact ? 10 : 10.5,
+                                        fontSize: 9.5,
                                         fontWeight: FontWeight.w700,
-                                        color: stockColor,
+                                        color: AppTheme.mutedText(context),
                                         fontFeatures: AppTheme.tabularFigures,
                                       ),
                                     ),
                                   ),
-                                ],
-                              ),
+                                if (stockFlow != null &&
+                                    stockFlow!.deliveredQty > 0)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5.5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.accentIndigo.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      '+${formatQuantity(stockFlow!.deliveredQty)} Del',
+                                      style: const TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.accentIndigo,
+                                        fontFeatures: AppTheme.tabularFigures,
+                                      ),
+                                    ),
+                                  ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: stockColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 5,
+                                        height: 5,
+                                        decoration: BoxDecoration(
+                                          color: stockColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          stockLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: isCompact ? 9.5 : 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: stockColor,
+                                            fontFeatures:
+                                                AppTheme.tabularFigures,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ],
@@ -2423,7 +2717,7 @@ class _BestSellerRowCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(

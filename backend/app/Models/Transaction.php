@@ -18,6 +18,8 @@ class Transaction extends Model
         'change_amount',
         'payment_method',
         'date',
+        'delivery_date',
+        'delivery_status',
     ];
 
     protected $casts = [
@@ -27,6 +29,7 @@ class Transaction extends Model
         'cash_received' => 'float',
         'change_amount' => 'float',
         'date' => 'datetime',
+        'delivery_date' => 'date:Y-m-d',
     ];
 
     protected static function booted(): void

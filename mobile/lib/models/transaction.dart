@@ -1,3 +1,5 @@
+import 'stock_movement.dart';
+
 class SaleTransaction {
   final int? id;
   final int? orderNumber;
@@ -8,6 +10,12 @@ class SaleTransaction {
   final double change;
   final String paymentMethod; // 'cash', 'gcash', 'debt'
   final DateTime date;
+
+  /// Optional customer delivery schedule date (`YYYY-MM-DD`, local date-only).
+  final DateTime? deliveryDate;
+
+  /// Delivery workflow status: `'scheduled'`, `'delivered'`, or `null`.
+  final String? deliveryStatus;
 
   /// Customer name of the linked debt record (pending / utang sales).
   final String? customerName;
@@ -21,6 +29,11 @@ class SaleTransaction {
 
   /// Store-scoped sequential order number, falling back to [id] when absent.
   int? get displayOrderNumber => orderNumber ?? id;
+
+  bool get hasDelivery => deliveryDate != null;
+  bool get isDeliveryCompleted =>
+      hasDelivery && deliveryStatus?.toLowerCase() == 'delivered';
+  bool get isDeliveryScheduled => hasDelivery && !isDeliveryCompleted;
 
   /// Whether at least one line item in this order has a recorded original/cost price.
   bool get hasCostData => items.any((item) => _tryToDouble(item['unit_cost']) != null);
@@ -88,6 +101,8 @@ class SaleTransaction {
     this.change = 0.0,
     this.paymentMethod = 'cash',
     required this.date,
+    this.deliveryDate,
+    this.deliveryStatus,
     this.customerName,
     this.items = const [],
     this.updatedAt,
@@ -195,6 +210,14 @@ class SaleTransaction {
         : (json['date'] != null ? json['date'].toString().trim() : '');
     final parsedDate = (DateTime.tryParse(rawDateStr) ?? DateTime.now()).toLocal();
 
+    final parsedDeliveryDate = parseDateOnly(json['delivery_date']);
+    final rawDeliveryStatus = json['delivery_status']?.toString().trim();
+    final deliveryStatus = parsedDeliveryDate != null
+        ? ((rawDeliveryStatus != null && rawDeliveryStatus.isNotEmpty)
+            ? rawDeliveryStatus
+            : 'scheduled')
+        : null;
+
     return SaleTransaction(
       id: int.tryParse(json['id']?.toString() ?? ''),
       orderNumber: int.tryParse(json['order_number']?.toString() ?? ''),
@@ -205,6 +228,8 @@ class SaleTransaction {
       change: _toDouble(json['change_amount']),
       paymentMethod: json['payment_method']?.toString() ?? 'cash',
       date: parsedDate,
+      deliveryDate: parsedDeliveryDate,
+      deliveryStatus: deliveryStatus,
       customerName: debt?['customer_name']?.toString(),
       items: items,
       updatedAt: json['updated_at']?.toString(),

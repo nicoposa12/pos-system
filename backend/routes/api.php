@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DebtController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\ReturnController;
+use App\Http\Controllers\Api\StockMovementController;
 use App\Http\Controllers\Api\SyncController;
 use App\Http\Controllers\Api\TransactionController;
 use Illuminate\Support\Facades\Route;
@@ -43,14 +44,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
     });
 
-    // Products
+    // Products & Stock Deliveries / Movements
     Route::get('/products/barcode/{barcode}', [ProductController::class, 'byBarcode']);
     Route::apiResource('products', ProductController::class);
+    Route::get('/stock-movements', [StockMovementController::class, 'index']);
+    Route::post('/stock-movements', [StockMovementController::class, 'store']);
 
     // Transactions (POS Checkout)
     Route::get('/transactions/by-order/{orderNumber}', [TransactionController::class, 'showByOrderNumber'])
         ->whereNumber('orderNumber');
     Route::post('/transactions/{transaction}/mark-paid', [TransactionController::class, 'markPaid']);
+    Route::patch('/transactions/{transaction}/delivery', [TransactionController::class, 'updateDelivery']);
     Route::post('/transactions/{transaction}/returns', [ReturnController::class, 'store']);
     Route::apiResource('transactions', TransactionController::class)->only(['index', 'store', 'show']);
 

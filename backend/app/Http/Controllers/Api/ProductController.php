@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Product;
+use App\Models\StockMovement;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -49,6 +52,7 @@ class ProductController extends Controller
             'price' => 'required|numeric|min:0',
             'cost_price' => 'nullable|numeric|min:0',
             'stock' => 'required|numeric|min:0',
+            'last_delivery_date' => 'nullable|date',
             'unit' => 'nullable|string|max:20',
             'barcode' => 'nullable|string|max:100',
             'variants' => 'nullable',
@@ -77,6 +81,9 @@ class ProductController extends Controller
             'price' => $validated['price'],
             'cost_price' => $validated['cost_price'] ?? null,
             'stock' => $validated['stock'],
+            'last_delivery_date' => !empty($validated['last_delivery_date'])
+                ? Carbon::parse($validated['last_delivery_date'])->toDateString()
+                : null,
             'unit' => $validated['unit'] ?? 'pcs',
             'barcode' => $validated['barcode'] ?? null,
             'image_path' => $imagePath,
@@ -118,6 +125,7 @@ class ProductController extends Controller
             'price' => 'sometimes|required|numeric|min:0',
             'cost_price' => 'nullable|numeric|min:0',
             'stock' => 'sometimes|required|numeric|min:0',
+            'last_delivery_date' => 'nullable|date',
             'unit' => 'nullable|string|max:20',
             'barcode' => 'nullable|string|max:100',
             'variants' => 'nullable',
@@ -135,11 +143,38 @@ class ProductController extends Controller
             $validated['variants'] = json_decode($validated['variants'], true);
         }
 
-        $product->update($validated);
+        if (array_key_exists('last_delivery_date', $validated)) {
+            $validated['last_delivery_date'] = !empty($validated['last_delivery_date'])
+                ? Carbon::parse($validated['last_delivery_date'])->toDateString()
+                : null;
+        }
+
+        DB::transaction(function () use ($product, $validated, $request) {
+            $oldStock = round((float) $product->stock, 3);
+            $product->update($validated);
+
+            if (array_key_exists('stock', $validated)) {
+                $newStock = round((float) $product->stock, 3);
+                $delta = round($newStock - $oldStock, 3);
+                if (abs($delta) >= 0.001) {
+                    StockMovement::create([
+                        'user_id' => $request->user()->id,
+                        'product_id' => $product->id,
+                        'type' => 'adjustment',
+                        'quantity' => $delta,
+                        'stock_before' => $oldStock,
+                        'stock_after' => $newStock,
+                        'unit_cost' => $product->cost_price,
+                        'delivery_date' => now()->toDateString(),
+                        'notes' => 'Manual stock adjustment',
+                    ]);
+                }
+            }
+        });
 
         return response()->json([
             'message' => 'Product updated successfully',
-            'product' => $product,
+            'product' => $product->fresh(),
         ]);
     }
 

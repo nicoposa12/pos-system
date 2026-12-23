@@ -55,6 +55,8 @@ class TransactionController extends Controller
             'change_amount' => 'nullable|numeric|min:0',
             'payment_method' => 'required|string',
             'date' => 'nullable|date',
+            'delivery_date' => 'nullable|date',
+            'delivery_status' => 'nullable|string|in:scheduled,delivered',
             'customer_name' => 'nullable|string', // required if debt
             'items' => 'required|array|min:1',
             'items.*.product_id' => [
@@ -124,6 +126,13 @@ class TransactionController extends Controller
             }
 
             // 1. Create Transaction
+            $deliveryDate = !empty($validated['delivery_date'])
+                ? Carbon::parse($validated['delivery_date'])->toDateString()
+                : null;
+            $deliveryStatus = $deliveryDate !== null
+                ? ($validated['delivery_status'] ?? 'scheduled')
+                : null;
+
             $transaction = Transaction::create([
                 'user_id' => $userId,
                 'total_amount' => $validated['total_amount'],
@@ -132,6 +141,8 @@ class TransactionController extends Controller
                 'change_amount' => $validated['change_amount'] ?? 0.0,
                 'payment_method' => $validated['payment_method'],
                 'date' => !empty($validated['date']) ? Carbon::parse($validated['date'])->utc() : now(),
+                'delivery_date' => $deliveryDate,
+                'delivery_status' => $deliveryStatus,
             ]);
 
             // 2. Insert items and decrement stock
@@ -264,6 +275,57 @@ class TransactionController extends Controller
 
         return response()->json([
             'message' => $isFullyPaid ? 'Transaction marked as paid successfully' : 'Payment recorded successfully',
+            'transaction' => $transaction,
+        ]);
+    }
+
+    /**
+     * Update customer delivery date and/or delivery status for an order.
+     */
+    public function updateDelivery(Request $request, Transaction $transaction)
+    {
+        if ($transaction->user_id !== $request->user()->id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'delivery_date' => 'nullable|date',
+            'delivery_status' => 'nullable|string|in:scheduled,delivered',
+        ]);
+
+        $updates = [];
+
+        if (array_key_exists('delivery_date', $validated)) {
+            if (!empty($validated['delivery_date'])) {
+                $updates['delivery_date'] = Carbon::parse($validated['delivery_date'])->toDateString();
+                $updates['delivery_status'] = $validated['delivery_status']
+                    ?? $transaction->delivery_status
+                    ?? 'scheduled';
+            } else {
+                $updates['delivery_date'] = null;
+                $updates['delivery_status'] = null;
+            }
+        } elseif (array_key_exists('delivery_status', $validated)) {
+            $updates['delivery_status'] = $validated['delivery_status'];
+            if ($validated['delivery_status'] !== null && $transaction->delivery_date === null) {
+                $updates['delivery_date'] = now()->toDateString();
+            }
+        }
+
+        if (!empty($updates)) {
+            $transaction->update($updates);
+        }
+
+        AuditLogger::log('transaction.delivery_updated', $request, [
+            'transaction_id' => $transaction->id,
+            'delivery_date' => $transaction->delivery_date?->toDateString(),
+            'delivery_status' => $transaction->delivery_status,
+        ]);
+
+        $transaction->load(['items.product:id,name,category,stock,cost_price', 'debt', 'returns']);
+
+        return response()->json([
+            'message' => 'Delivery details updated successfully',
             'transaction' => $transaction,
         ]);
     }

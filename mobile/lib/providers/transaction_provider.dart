@@ -498,6 +498,42 @@ class TransactionProvider with ChangeNotifier {
     }
   }
 
+  /// Updates an order's customer delivery date and/or status (`scheduled` | `delivered`).
+  /// Returns the updated [SaleTransaction] on success, or `null` on failure.
+  Future<SaleTransaction?> updateTransactionDelivery({
+    required int transactionId,
+    DateTime? deliveryDate,
+    bool clearDeliveryDate = false,
+    String? deliveryStatus,
+  }) async {
+    _lastActionError = null;
+    try {
+      final res = await ApiService.instance.updateTransactionDelivery(
+        transactionId,
+        deliveryDate: deliveryDate,
+        clearDeliveryDate: clearDeliveryDate,
+        deliveryStatus: deliveryStatus,
+      );
+      if (res['transaction'] is Map) {
+        final updated = SaleTransaction.fromJson(
+          Map<String, dynamic>.from(res['transaction'] as Map),
+        );
+        _merge([updated]);
+        notifyListeners();
+        return updated;
+      }
+      await refreshTransactions(silent: true);
+      return await findTransaction(transactionId);
+    } catch (e) {
+      debugPrint('Error updating delivery details: $e');
+      _lastActionError = ApiService.describeError(
+        e,
+        'Failed to update delivery details.',
+      );
+      return null;
+    }
+  }
+
   void clearData() {
     _setTransactions([]);
     _userId = null;

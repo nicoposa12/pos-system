@@ -200,6 +200,10 @@ class ProductProvider with ChangeNotifier {
     }
   }
 
+  /// Applies an authoritative [Product] returned by another endpoint (e.g.
+  /// recording a supplier stock delivery) without reloading the full catalog.
+  void applyUpdatedProduct(Product product) => _upsert(product);
+
   /// Creates the product on the server. Throws with a readable message on failure.
   /// Returns `true` once the product is saved to the cloud.
   Future<bool> addProduct(Product product) async {
@@ -210,6 +214,7 @@ class ProductProvider with ChangeNotifier {
         price: product.price,
         costPrice: product.costPrice,
         stock: product.stock,
+        lastDeliveryDate: product.lastDeliveryDate,
         unit: product.unit,
         category: product.category,
         barcode: product.barcode,
@@ -236,6 +241,8 @@ class ProductProvider with ChangeNotifier {
         costPrice: product.costPrice,
         includeCostPrice: true,
         stock: product.stock,
+        lastDeliveryDate: product.lastDeliveryDate,
+        includeLastDeliveryDate: true,
         unit: product.unit,
         category: product.category,
         barcode: product.barcode,

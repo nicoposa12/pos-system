@@ -60,4 +60,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Debt::class);
     }
+
+    public function stockMovements()
+    {
+        return $this->hasMany(StockMovement::class);
+    }
 }

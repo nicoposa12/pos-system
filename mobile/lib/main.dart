@@ -6,6 +6,7 @@ import 'providers/auth_provider.dart';
 import 'providers/cart_provider.dart';
 import 'providers/product_provider.dart';
 import 'providers/settings_provider.dart';
+import 'providers/stock_movement_provider.dart';
 import 'providers/transaction_provider.dart';
 import 'screens/admin_navigation_screen.dart';
 import 'screens/get_started_screen.dart';
@@ -26,6 +27,7 @@ void main() async {
       providers: [
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => ProductProvider()),
+        ChangeNotifierProvider(create: (_) => StockMovementProvider()),
         ChangeNotifierProvider(create: (_) => CartProvider()),
         ChangeNotifierProvider(create: (_) => TransactionProvider()),
         ChangeNotifierProvider(create: (_) => SettingsProvider()),
@@ -116,6 +118,7 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             context.read<ProductProvider>().setUserId(userId);
+            context.read<StockMovementProvider>().setUserId(userId);
             context.read<CartProvider>().setUserId(userId);
             context.read<TransactionProvider>().setUserId(userId);
             context.read<SettingsProvider>().setUserId(userId);
@@ -134,6 +137,7 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         context.read<ProductProvider>().clearData();
+        context.read<StockMovementProvider>().clearData();
         context.read<CartProvider>().clear();
         context.read<TransactionProvider>().clearData();
         context.read<SettingsProvider>().setUserId(null);

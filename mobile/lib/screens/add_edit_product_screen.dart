@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../core/app_theme.dart';
 import '../models/product.dart';
@@ -40,6 +41,7 @@ class _AddEditProductScreenState extends State<AddEditProductScreen> {
     'bottle',
   ];
   String? _selectedImagePath;
+  DateTime? _lastDeliveryDate;
   final List<_VariantField> _variantFields = [];
   bool _isSaving = false;
 
@@ -73,6 +75,7 @@ class _AddEditProductScreenState extends State<AddEditProductScreen> {
       text: widget.product?.barcode ?? '',
     );
     _selectedImagePath = widget.product?.imagePath;
+    _lastDeliveryDate = widget.product?.lastDeliveryDate;
 
     if (widget.product?.variants != null) {
       for (final variant in widget.product!.variants) {
@@ -813,6 +816,113 @@ class _AddEditProductScreenState extends State<AddEditProductScreen> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 14),
+
+                        // Supplier Delivery Date (Optional)
+                        InkWell(
+                          onTap: () async {
+                            final now = DateTime.now();
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _lastDeliveryDate ?? now,
+                              firstDate: DateTime(2020),
+                              lastDate: now.add(const Duration(days: 365)),
+                            );
+                            if (picked != null && mounted) {
+                              setState(() {
+                                _lastDeliveryDate = DateTime(
+                                  picked.year,
+                                  picked.month,
+                                  picked.day,
+                                );
+                              });
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.subtleSurface(context),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: _lastDeliveryDate != null
+                                    ? AppTheme.accentTeal.withValues(alpha: 0.45)
+                                    : AppTheme.borderColor(context),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.local_shipping_outlined,
+                                  size: 20,
+                                  color: _lastDeliveryDate != null
+                                      ? AppTheme.accentTeal
+                                      : AppTheme.mutedText(context),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Supplier Delivery Date (Optional)',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppTheme.mutedText(context),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        _lastDeliveryDate != null
+                                            ? DateFormat(
+                                                'MMM d, yyyy',
+                                              ).format(_lastDeliveryDate!)
+                                            : 'Tap to set stock delivery date',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: _lastDeliveryDate != null
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: _lastDeliveryDate != null
+                                              ? theme.colorScheme.onSurface
+                                              : AppTheme.mutedText(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_lastDeliveryDate != null)
+                                  IconButton(
+                                    tooltip: 'Clear delivery date',
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 32,
+                                      minHeight: 32,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _lastDeliveryDate = null,
+                                    ),
+                                  )
+                                else
+                                  Icon(
+                                    Icons.calendar_today_outlined,
+                                    size: 18,
+                                    color: AppTheme.mutedText(context),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                         const SizedBox(height: 16),
 
                         // Barcode Field
@@ -1378,6 +1488,7 @@ class _AddEditProductScreenState extends State<AddEditProductScreen> {
           price: price,
           costPrice: costPrice,
           stock: stock,
+          lastDeliveryDate: _lastDeliveryDate,
           unit: _selectedUnit,
           barcode: barcode.isEmpty ? null : barcode,
           imagePath: _selectedImagePath,
