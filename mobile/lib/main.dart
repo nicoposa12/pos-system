@@ -62,6 +62,7 @@ class AuthenticationWrapper extends StatefulWidget {
 
 class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
   int? _lastSyncedUserId;
+  String? _lastSyncedUserName;
   Timer? _idleTimer;
 
   // Lock after 60 minutes (1 hour) of inactivity
@@ -104,9 +105,12 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
     final auth = context.read<AuthProvider>();
 
     if (auth.isLoggedIn && auth.currentUser != null) {
-      final userId = auth.currentUser!.id;
+      final user = auth.currentUser!;
+      final userId = user.id;
+      final accountName = user.fullName.trim();
       if (userId != null && _lastSyncedUserId != userId) {
         _lastSyncedUserId = userId;
+        _lastSyncedUserName = accountName;
         if (!auth.isAdmin) {
           RealtimeService.instance.start();
           unawaited(LegacyOfflineMigration.run(userId).then((uploaded) {
@@ -121,18 +125,33 @@ class _AuthenticationWrapperState extends State<AuthenticationWrapper> {
             context.read<StockMovementProvider>().setUserId(userId);
             context.read<CartProvider>().setUserId(userId);
             context.read<TransactionProvider>().setUserId(userId);
-            context.read<SettingsProvider>().setUserId(userId);
+            context.read<SettingsProvider>().setUserId(
+              userId,
+              defaultStoreName: accountName,
+            );
           });
         } else {
           RealtimeService.instance.stop();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
-            context.read<SettingsProvider>().setUserId(userId);
+            context.read<SettingsProvider>().setUserId(
+              userId,
+              defaultStoreName: accountName,
+            );
           });
         }
+      } else if (userId != null &&
+          accountName.isNotEmpty &&
+          _lastSyncedUserName != accountName) {
+        _lastSyncedUserName = accountName;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          context.read<SettingsProvider>().syncAccountName(accountName);
+        });
       }
     } else if (_lastSyncedUserId != null) {
       _lastSyncedUserId = null;
+      _lastSyncedUserName = null;
       RealtimeService.instance.stop();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

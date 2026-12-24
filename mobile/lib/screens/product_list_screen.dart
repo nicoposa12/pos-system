@@ -144,7 +144,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
     final list = result.toList();
     switch (_sortBy) {
       case InventorySort.nameAsc:
-        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        list.sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
         break;
       case InventorySort.stockLowFirst:
         list.sort((a, b) => a.stock.compareTo(b.stock));
@@ -277,6 +279,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
               setModalState(() => isExporting = true);
               try {
                 final settings = context.read<SettingsProvider>();
+                final auth = context.read<AuthProvider>();
+                final resolvedStoreName = settings.effectiveStoreName(
+                  auth.currentUser?.fullName,
+                );
                 final filterLabel = _stockFilterLabel(exportFilter);
                 final fileName = _inventoryExportFileName(exportFilter);
 
@@ -286,7 +292,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                     filterLabel: filterLabel,
                     sortLabel: _sortLabel(_sortBy),
                     categoryLabel: exportCategory,
-                    storeName: settings.storeName,
+                    storeName: resolvedStoreName,
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     fileName: fileName,
@@ -309,7 +315,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                     filterLabel: filterLabel,
                     sortLabel: _sortLabel(_sortBy),
                     categoryLabel: exportCategory,
-                    storeName: settings.storeName,
+                    storeName: resolvedStoreName,
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     fileName: fileName,
@@ -435,8 +441,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                   setModalState(() => exportFilter = filter);
                                 },
                                 selectedColor: accent,
-                                backgroundColor:
-                                    AppTheme.subtleSurface(sheetCtx),
+                                backgroundColor: AppTheme.subtleSurface(
+                                  sheetCtx,
+                                ),
                                 side: BorderSide(
                                   color: selected
                                       ? accent
@@ -454,7 +461,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    Text('${_stockFilterLabel(filter)} ($count)'),
+                                    Text(
+                                      '${_stockFilterLabel(filter)} ($count)',
+                                    ),
                                   ],
                                 ),
                                 labelStyle: TextStyle(
@@ -497,7 +506,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     ),
                                     child: DropdownButtonHideUnderline(
                                       child: DropdownButton<String>(
-                                        value: categories.contains(exportCategory)
+                                        value:
+                                            categories.contains(exportCategory)
                                             ? exportCategory
                                             : 'All',
                                         isExpanded: true,
@@ -776,8 +786,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
       return;
     }
 
-    Product selectedProduct =
-        initialProduct ?? validProducts.first;
+    Product selectedProduct = initialProduct ?? validProducts.first;
     final qtyController = TextEditingController();
     final supplierController = TextEditingController();
     final unitCostController = TextEditingController(
@@ -801,9 +810,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
             final theme = Theme.of(modalCtx);
-            final isDecimalUnit = const ['kg', 'g', 'liter', 'meter'].contains(
-              selectedProduct.unit,
-            );
+            final isDecimalUnit = const [
+              'kg',
+              'g',
+              'liter',
+              'meter',
+            ].contains(selectedProduct.unit);
             final quickSteps = isDecimalUnit
                 ? const [1.0, 5.0, 10.0, 25.0]
                 : const [5.0, 10.0, 20.0, 50.0];
@@ -827,7 +839,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
               final parsedCost = rawCost.isEmpty
                   ? null
                   : double.tryParse(rawCost);
-              if (rawCost.isNotEmpty && (parsedCost == null || parsedCost < 0)) {
+              if (rawCost.isNotEmpty &&
+                  (parsedCost == null || parsedCost < 0)) {
                 setModalState(() => errorText = 'Enter a valid unit cost.');
                 return;
               }
@@ -848,9 +861,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                   notes: notesController.text.trim(),
                 );
                 if (updatedProduct != null && context.mounted) {
-                  context
-                      .read<ProductProvider>()
-                      .applyUpdatedProduct(updatedProduct);
+                  context.read<ProductProvider>().applyUpdatedProduct(
+                    updatedProduct,
+                  );
                 }
                 if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                 if (context.mounted) {
@@ -949,8 +962,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.close_rounded),
-                                  onPressed: () =>
-                                      Navigator.of(sheetCtx).pop(),
+                                  onPressed: () => Navigator.of(sheetCtx).pop(),
                                 ),
                               ],
                             ),
@@ -1030,12 +1042,11 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     selectedProduct = picked;
                                     unitCostController.text =
                                         picked.costPrice != null
-                                            ? (picked.costPrice! % 1 == 0
-                                                  ? picked.costPrice!
-                                                        .toStringAsFixed(0)
-                                                  : picked.costPrice!
-                                                        .toString())
-                                            : '';
+                                        ? (picked.costPrice! % 1 == 0
+                                              ? picked.costPrice!
+                                                    .toStringAsFixed(0)
+                                              : picked.costPrice!.toString())
+                                        : '';
                                     updateCostPrice = picked.costPrice == null;
                                   });
                                 },
@@ -1625,7 +1636,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                             ),
                                                       ),
                                                     ),
-                                                    if (m.supplierName != null &&
+                                                    if (m.supplierName !=
+                                                            null &&
                                                         m.supplierName!
                                                             .trim()
                                                             .isNotEmpty)
@@ -1651,8 +1663,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                       color: AppTheme.mutedText(
                                                         ctx,
                                                       ),
-                                                      fontFeatures:
-                                                          AppTheme.tabularFigures,
+                                                      fontFeatures: AppTheme
+                                                          .tabularFigures,
                                                     ),
                                                   ),
                                                 ],
@@ -1757,7 +1769,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
     }
 
     final filtered = _filterAndSort(allProducts);
-    final lowCount = allProducts.where((p) => p.stock > 0 && p.stock <= 5).length;
+    final lowCount = allProducts
+        .where((p) => p.stock > 0 && p.stock <= 5)
+        .length;
     final outCount = allProducts.where((p) => p.stock <= 0).length;
     final inStockCount = allProducts.where((p) => p.stock > 5).length;
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -1806,7 +1820,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                         decoration: BoxDecoration(
                           color: AppTheme.subtleSurface(context),
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: AppTheme.borderColor(context)),
+                          border: Border.all(
+                            color: AppTheme.borderColor(context),
+                          ),
                         ),
                         child: Text(
                           '${allProducts.length}',
@@ -1985,7 +2001,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           count: allProducts.length,
                           color: AppTheme.accentOrange,
                           isSelected: _stockFilter == StockFilter.all,
-                          onTap: () => setState(() => _stockFilter = StockFilter.all),
+                          onTap: () =>
+                              setState(() => _stockFilter = StockFilter.all),
                         ),
                         const SizedBox(width: 8),
                         _StatusFilterChip(
@@ -1993,8 +2010,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           count: inStockCount,
                           color: AppTheme.accentTeal,
                           isSelected: _stockFilter == StockFilter.inStock,
-                          onTap: () =>
-                              setState(() => _stockFilter = StockFilter.inStock),
+                          onTap: () => setState(
+                            () => _stockFilter = StockFilter.inStock,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         _StatusFilterChip(
@@ -2002,8 +2020,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           count: lowCount,
                           color: AppTheme.accentAmber,
                           isSelected: _stockFilter == StockFilter.lowStock,
-                          onTap: () =>
-                              setState(() => _stockFilter = StockFilter.lowStock),
+                          onTap: () => setState(
+                            () => _stockFilter = StockFilter.lowStock,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         _StatusFilterChip(
@@ -2011,8 +2030,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                           count: outCount,
                           color: AppTheme.accentRose,
                           isSelected: _stockFilter == StockFilter.outOfStock,
-                          onTap: () =>
-                              setState(() => _stockFilter = StockFilter.outOfStock),
+                          onTap: () => setState(
+                            () => _stockFilter = StockFilter.outOfStock,
+                          ),
                         ),
                       ],
                     ),
@@ -2022,7 +2042,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 // ── Search & Barcode Bar ──
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: horizontalPadding,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -2033,7 +2055,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             },
                             onSubmitted: (value) async {
                               if (parseOrderBarcode(value) != null) {
-                                final handled = await handleOrderBarcodeScan(context, value);
+                                final handled = await handleOrderBarcodeScan(
+                                  context,
+                                  value,
+                                );
                                 if (handled && mounted) {
                                   _searchController.clear();
                                   setState(() => _searchQuery = '');
@@ -2041,7 +2066,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               }
                             },
                             decoration: InputDecoration(
-                              hintText: 'Search product, category, or barcode...',
+                              hintText:
+                                  'Search product, category, or barcode...',
                               prefixIcon: Icon(
                                 Icons.search_rounded,
                                 color: AppTheme.mutedText(context),
@@ -2050,7 +2076,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               suffixIcon: _searchQuery.isNotEmpty
                                   ? IconButton(
                                       tooltip: 'Clear search',
-                                      icon: const Icon(Icons.close_rounded, size: 18),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                      ),
                                       onPressed: () {
                                         _searchController.clear();
                                         setState(() => _searchQuery = '');
@@ -2064,11 +2093,17 @@ class _ProductListScreenState extends State<ProductListScreen> {
                         Material(
                           color: theme.cardTheme.color,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                            side: BorderSide(color: AppTheme.borderColor(context)),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusMd,
+                            ),
+                            side: BorderSide(
+                              color: AppTheme.borderColor(context),
+                            ),
                           ),
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusMd,
+                            ),
                             onTap: _scanBarcode,
                             child: const SizedBox(
                               width: 50,
@@ -2093,7 +2128,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
                       height: 52,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.fromLTRB(horizontalPadding, 10, horizontalPadding, 4),
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalPadding,
+                          10,
+                          horizontalPadding,
+                          4,
+                        ),
                         itemCount: categories.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 8),
                         itemBuilder: (context, index) {
@@ -2118,8 +2158,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               color: isSelected
                                   ? Colors.white
                                   : theme.colorScheme.onSurface,
-                              fontWeight:
-                                  isSelected ? FontWeight.w700 : FontWeight.w500,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                               fontSize: 13,
                             ),
                           );
@@ -2131,7 +2172,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 // ── Product List / Grid ──
                 if (provider.isLoading)
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(horizontalPadding, 16, horizontalPadding, 96),
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      16,
+                      horizontalPadding,
+                      96,
+                    ),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (_, _) => const Padding(
@@ -2168,19 +2214,51 @@ class _ProductListScreenState extends State<ProductListScreen> {
                   )
                 else if (isWide)
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(horizontalPadding, 14, horizontalPadding, 96),
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      14,
+                      horizontalPadding,
+                      96,
+                    ),
                     sliver: SliverGrid(
                       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                         maxCrossAxisExtent:
-                            MediaQuery.sizeOf(context).width >= 1140 ? 420 : 480,
+                            MediaQuery.sizeOf(context).width >= 1140
+                            ? 420
+                            : 480,
                         mainAxisExtent: 120,
                         crossAxisSpacing: 12,
                         mainAxisSpacing: 12,
                       ),
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final product = filtered[index];
-                          return _InventoryProductCard(
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final product = filtered[index];
+                        return _InventoryProductCard(
+                          product: product,
+                          onEdit: () => _navigateToEdit(context, product),
+                          onDelete: () => _confirmDelete(context, product),
+                          onRecordDelivery: () => _showRecordDeliverySheet(
+                            context,
+                            allProducts,
+                            initialProduct: product,
+                          ),
+                        );
+                      }, childCount: filtered.length),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      14,
+                      horizontalPadding,
+                      96,
+                    ),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate((context, index) {
+                        final product = filtered[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _InventoryProductCard(
                             product: product,
                             onEdit: () => _navigateToEdit(context, product),
                             onDelete: () => _confirmDelete(context, product),
@@ -2189,35 +2267,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               allProducts,
                               initialProduct: product,
                             ),
-                          );
-                        },
-                        childCount: filtered.length,
-                      ),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(horizontalPadding, 14, horizontalPadding, 96),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final product = filtered[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: _InventoryProductCard(
-                              product: product,
-                              onEdit: () => _navigateToEdit(context, product),
-                              onDelete: () => _confirmDelete(context, product),
-                              onRecordDelivery: () => _showRecordDeliverySheet(
-                                context,
-                                allProducts,
-                                initialProduct: product,
-                              ),
-                            ),
-                          );
-                        },
-                        childCount: filtered.length,
-                      ),
+                          ),
+                        );
+                      }, childCount: filtered.length),
                     ),
                   ),
               ],
@@ -2243,16 +2295,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
   }
 
   void _navigateToAdd(BuildContext context) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const AddEditProductScreen()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const AddEditProductScreen()));
   }
 
   void _navigateToEdit(BuildContext context, Product product) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AddEditProductScreen(product: product),
-      ),
+      MaterialPageRoute(builder: (_) => AddEditProductScreen(product: product)),
     );
   }
 
@@ -2293,8 +2343,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
                     errorText: pinError,
                     counterText: '',
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ],
@@ -2331,7 +2386,12 @@ class _ProductListScreenState extends State<ProductListScreen> {
                   );
                 } catch (e) {
                   if (ctx.mounted) {
-                    setDialogState(() => pinError = e.toString().replaceFirst('Exception: ', ''));
+                    setDialogState(
+                      () => pinError = e.toString().replaceFirst(
+                        'Exception: ',
+                        '',
+                      ),
+                    );
                   }
                 }
               },
@@ -2368,9 +2428,7 @@ class _StatusFilterChip extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Material(
-      color: isSelected
-          ? color.withValues(alpha: 0.12)
-          : theme.cardTheme.color,
+      color: isSelected ? color.withValues(alpha: 0.12) : theme.cardTheme.color,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
         side: BorderSide(
@@ -2392,10 +2450,7 @@ class _StatusFilterChip extends StatelessWidget {
               Container(
                 width: 8,
                 height: 8,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                ),
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
               Text(
@@ -2447,7 +2502,9 @@ class _InventoryProductCard extends StatelessWidget {
         : (isLow ? AppTheme.accentAmber : AppTheme.accentTeal);
     final statusLabel = isOut
         ? 'Out of stock'
-        : (isLow ? '${formatQuantity(product.stock)} low' : '${formatQuantity(product.stock)} in stock');
+        : (isLow
+              ? '${formatQuantity(product.stock)} low'
+              : '${formatQuantity(product.stock)} in stock');
 
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isCompactCard = screenWidth < 400;
@@ -2466,7 +2523,12 @@ class _InventoryProductCard extends StatelessWidget {
           onTap: onEdit,
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(isCompactCard ? 8 : 12, 10, isCompactCard ? 2 : 6, 10),
+            padding: EdgeInsets.fromLTRB(
+              isCompactCard ? 8 : 12,
+              10,
+              isCompactCard ? 2 : 6,
+              10,
+            ),
             child: Row(
               children: [
                 // Product Thumbnail
@@ -2478,7 +2540,9 @@ class _InventoryProductCard extends StatelessWidget {
                     color: AppTheme.subtleSurface(context),
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     border: Border.all(
-                      color: AppTheme.borderColor(context).withValues(alpha: 0.6),
+                      color: AppTheme.borderColor(
+                        context,
+                      ).withValues(alpha: 0.6),
                     ),
                   ),
                   child: ProductImageView(
@@ -2595,7 +2659,8 @@ class _InventoryProductCard extends StatelessWidget {
                         fontFeatures: AppTheme.tabularFigures,
                       ),
                     ),
-                    if (product.costPrice != null && product.unitProfit != null) ...[
+                    if (product.costPrice != null &&
+                        product.unitProfit != null) ...[
                       const SizedBox(height: 2),
                       Text(
                         isCompactCard
@@ -2624,8 +2689,10 @@ class _InventoryProductCard extends StatelessWidget {
                       child: Text(
                         isCompactCard
                             ? (isOut
-                                ? 'Out'
-                                : (isLow ? '${formatQuantity(product.stock)} low' : '${formatQuantity(product.stock)} left'))
+                                  ? 'Out'
+                                  : (isLow
+                                        ? '${formatQuantity(product.stock)} low'
+                                        : '${formatQuantity(product.stock)} left'))
                             : statusLabel,
                         style: TextStyle(
                           color: statusColor,

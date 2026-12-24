@@ -8,6 +8,7 @@ import '../core/app_theme.dart';
 import '../models/product.dart';
 import '../models/stock_movement.dart';
 import '../models/transaction.dart';
+import '../providers/auth_provider.dart';
 import '../providers/product_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/stock_movement_provider.dart';
@@ -440,8 +441,9 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
     required List<StockMovement> stockMovements,
   }) async {
     final now = DateTime.now();
-    BestSellersPeriod exportPeriod =
-        _period == BestSellersPeriod.all ? BestSellersPeriod.daily : _period;
+    BestSellersPeriod exportPeriod = _period == BestSellersPeriod.all
+        ? BestSellersPeriod.daily
+        : _period;
     bool isExporting = false;
     final isDesktop =
         !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
@@ -464,8 +466,9 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                 ? exportItems
                 : exportItems.where((item) {
                     final name = (item['name'] ?? '').toString().toLowerCase();
-                    final category =
-                        (item['category'] ?? '').toString().toLowerCase();
+                    final category = (item['category'] ?? '')
+                        .toString()
+                        .toLowerCase();
                     return name.contains(query) || category.contains(query);
                   }).toList();
 
@@ -494,7 +497,9 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                 case BestSellersPeriod.daily:
                   final picked = await showDatePicker(
                     context: modalCtx,
-                    initialDate: _selectedDate.isAfter(now) ? now : _selectedDate,
+                    initialDate: _selectedDate.isAfter(now)
+                        ? now
+                        : _selectedDate,
                     firstDate: DateTime(2020),
                     lastDate: now.add(const Duration(days: 365)),
                   );
@@ -543,6 +548,10 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
               setModalState(() => isExporting = true);
               try {
                 final settings = context.read<SettingsProvider>();
+                final auth = context.read<AuthProvider>();
+                final resolvedStoreName = settings.effectiveStoreName(
+                  auth.currentUser?.fullName,
+                );
                 final periodType = _periodTypeLabel(exportPeriod);
                 final periodRange = _periodSummaryLabelFor(exportPeriod, now);
                 final fileName = _exportFileName(exportPeriod);
@@ -560,7 +569,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                     periodTypeLabel: periodType,
                     periodRangeLabel: periodRange,
                     sortLabel: _sortModeLabel(),
-                    storeName: settings.storeName,
+                    storeName: resolvedStoreName,
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     productsById: productsById,
@@ -585,7 +594,7 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                     periodTypeLabel: periodType,
                     periodRangeLabel: periodRange,
                     sortLabel: _sortModeLabel(),
-                    storeName: settings.storeName,
+                    storeName: resolvedStoreName,
                     storeAddress: settings.storeAddress,
                     storePhone: settings.storePhone,
                     productsById: productsById,
@@ -720,8 +729,9 @@ class _BestSellersScreenState extends State<BestSellersScreen> {
                                   setModalState(() => exportPeriod = period);
                                 },
                                 selectedColor: AppTheme.accentOrange,
-                                backgroundColor:
-                                    AppTheme.subtleSurface(sheetCtx),
+                                backgroundColor: AppTheme.subtleSurface(
+                                  sheetCtx,
+                                ),
                                 side: BorderSide(
                                   color: selected
                                       ? AppTheme.accentOrange

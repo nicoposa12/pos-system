@@ -43,9 +43,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final settings = context.read<SettingsProvider>();
     final auth = context.read<AuthProvider>();
     final user = auth.currentUser;
-    final initialName = (settings.storeName.isNotEmpty && settings.storeName != 'Mini-Store')
+    final initialName = settings.storeName.isNotEmpty
         ? settings.storeName
-        : (user?.fullName.isNotEmpty == true ? user!.fullName : settings.storeName);
+        : (user?.fullName.trim() ?? '');
     _nameController = TextEditingController(text: initialName);
     _addressController = TextEditingController(text: settings.storeAddress);
     _phoneController = TextEditingController(text: settings.storePhone);
@@ -163,13 +163,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       user: auth.currentUser,
       storeName: _nameController.text.trim().isNotEmpty
           ? _nameController.text.trim()
-          : settings.storeName,
-      storeAddress: _addressController.text.trim().isNotEmpty
-          ? _addressController.text.trim()
-          : settings.storeAddress,
-      storePhone: _phoneController.text.trim().isNotEmpty
-          ? _phoneController.text.trim()
-          : settings.storePhone,
+          : settings.effectiveStoreName(auth.currentUser?.fullName),
+      storeAddress: _addressController.text.trim(),
+      storePhone: _phoneController.text.trim(),
       businessPhotoPath: effectivePhoto.isNotEmpty
           ? effectivePhoto
           : auth.currentUser?.imagePath,
@@ -760,6 +756,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               controller: _nameController,
                               decoration: const InputDecoration(
                                 labelText: 'Store Name',
+                                hintText: 'e.g. LakLak en Relax',
                                 prefixIcon: Icon(Icons.storefront_outlined),
                               ),
                               validator: (v) => v == null || v.trim().isEmpty
@@ -770,24 +767,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             TextFormField(
                               controller: _addressController,
                               decoration: const InputDecoration(
-                                labelText: 'Business Address',
+                                labelText: 'Business Address (Optional)',
+                                hintText: 'e.g. 123 Rizal St., City',
                                 prefixIcon: Icon(Icons.location_on_outlined),
                               ),
-                              validator: (v) => v == null || v.trim().isEmpty
-                                  ? 'Required'
-                                  : null,
                             ),
                             const SizedBox(height: 14),
                             TextFormField(
                               controller: _phoneController,
                               keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
-                                labelText: 'Contact Number',
+                                labelText: 'Contact Number (Optional)',
+                                hintText: 'e.g. 0917 123 4567',
                                 prefixIcon: Icon(Icons.phone_outlined),
                               ),
-                              validator: (v) => v == null || v.trim().isEmpty
-                                  ? 'Required'
-                                  : null,
                             ),
                           ],
                         ),

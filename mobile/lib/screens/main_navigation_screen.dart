@@ -98,9 +98,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final settings = context.watch<SettingsProvider>();
     final auth = context.watch<AuthProvider>();
     final user = auth.currentUser;
-    final storeName = (user?.fullName.trim().isNotEmpty == true)
-        ? user!.fullName.trim()
-        : settings.storeName;
+    final storeName = settings.effectiveStoreName(user?.fullName);
     final effectiveStorePhoto =
         (user?.imagePath != null && user!.imagePath!.isNotEmpty)
             ? user.imagePath

@@ -33,7 +33,7 @@ Future<void> showReceiptDialog(
       transaction: transaction,
       items: items,
       user: authUser,
-      storeName: settings.storeName,
+      storeName: settings.effectiveStoreName(authUser?.fullName),
       storeAddress: settings.storeAddress,
       storePhone: settings.storePhone,
       customerName: customerName,
@@ -106,20 +106,21 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
         ? '================================'
         : '========================================';
 
+    final resolvedStoreName = widget.storeName.trim().isNotEmpty
+        ? widget.storeName.trim().toUpperCase()
+        : (widget.user?.fullName.trim().isNotEmpty == true
+              ? widget.user!.fullName.trim().toUpperCase()
+              : 'TINDAKO');
     buffer.writeln(doubleSep);
-    buffer.writeln(
-      widget.storeName.trim().isNotEmpty
-          ? widget.storeName.trim().toUpperCase()
-          : 'TINDAKO STORE',
-    );
+    buffer.writeln(resolvedStoreName);
     buffer.writeln('OFFICIAL RECEIPT');
     if (widget.storeAddress.trim().isNotEmpty) {
       buffer.writeln('Address: ${widget.storeAddress.trim()}');
     }
-    final phone = widget.storePhone.trim().isNotEmpty
-        ? widget.storePhone.trim()
-        : '09XX XXX XXXX';
-    buffer.writeln('Tel: $phone');
+    final phone = widget.storePhone.trim();
+    if (phone.isNotEmpty) {
+      buffer.writeln('Tel: $phone');
+    }
     buffer.writeln(lineSep);
     buffer.writeln('Receipt #: ${widget.transaction.displayOrderNumber ?? 0}');
     buffer.writeln('Date: $dateStr');
@@ -211,9 +212,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
   Widget build(BuildContext context) {
     final dateStr = DateFormat('MMM dd, yyyy').format(widget.transaction.date);
     final timeStr = DateFormat('hh:mm a').format(widget.transaction.date);
-    final phone = widget.storePhone.trim().isNotEmpty
-        ? widget.storePhone.trim()
-        : '09XX XXX XXXX';
+    final phone = widget.storePhone.trim();
+    final resolvedStoreName = widget.storeName.trim().isNotEmpty
+        ? widget.storeName.trim().toUpperCase()
+        : (widget.user?.fullName.trim().isNotEmpty == true
+              ? widget.user!.fullName.trim().toUpperCase()
+              : 'TINDAKO');
     final subtotalAmount = widget.transaction.totalAmount + widget.transaction.discount;
     final isGcash = widget.transaction.paymentMethod.toLowerCase() == 'gcash';
     final isDebt = widget.transaction.paymentMethod.toLowerCase() == 'pending' ||
@@ -370,9 +374,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                         ],
                         Center(
                           child: Text(
-                            widget.storeName.trim().isNotEmpty
-                                ? widget.storeName.trim().toUpperCase()
-                                : 'TINDAKO STORE',
+                            resolvedStoreName,
                             style: monoHeader,
                             textAlign: TextAlign.center,
                           ),
@@ -397,10 +399,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                             ),
                           ),
                         ],
-                        const SizedBox(height: 2),
-                        Center(
-                          child: Text('Tel: $phone', style: monoMuted),
-                        ),
+                        if (phone.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Center(
+                            child: Text('Tel: $phone', style: monoMuted),
+                          ),
+                        ],
 
                         const SizedBox(height: 10),
                         const DashedDivider(),

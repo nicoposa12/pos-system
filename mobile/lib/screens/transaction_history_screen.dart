@@ -340,11 +340,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             : () {
                                 final settings = context
                                     .read<SettingsProvider>();
+                                final auth = context.read<AuthProvider>();
                                 PdfService.generateSalesReport(
                                   transactions: filteredTransactions,
                                   periodLabel: _getFilterLabel(),
-                                  storeName: settings.storeName,
+                                  storeName: settings.effectiveStoreName(
+                                    auth.currentUser?.fullName,
+                                  ),
                                   storeAddress: settings.storeAddress,
+                                  storePhone: settings.storePhone,
                                 );
                               },
                         icon: const Icon(
@@ -361,11 +365,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                               : () {
                                   final settings = context
                                       .read<SettingsProvider>();
+                                  final auth = context.read<AuthProvider>();
                                   PdfService.generateSalesReport(
                                     transactions: filteredTransactions,
                                     periodLabel: _getFilterLabel(),
-                                    storeName: settings.storeName,
+                                    storeName: settings.effectiveStoreName(
+                                      auth.currentUser?.fullName,
+                                    ),
                                     storeAddress: settings.storeAddress,
+                                    storePhone: settings.storePhone,
                                   );
                                 },
                           style: OutlinedButton.styleFrom(
@@ -471,9 +479,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                 ),
                                 side: BorderSide(
                                   color:
-                                      (_currentFilter == TransactionFilter.daily ||
-                                       _currentFilter == TransactionFilter.monthly ||
-                                       _currentFilter == TransactionFilter.yearly)
+                                      (_currentFilter ==
+                                              TransactionFilter.daily ||
+                                          _currentFilter ==
+                                              TransactionFilter.monthly ||
+                                          _currentFilter ==
+                                              TransactionFilter.yearly)
                                       ? AppTheme.accentOrange
                                       : AppTheme.borderColor(context),
                                 ),
@@ -483,9 +494,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                   AppTheme.radiusMd,
                                 ),
                                 onTap: () {
-                                  if (_currentFilter == TransactionFilter.monthly) {
+                                  if (_currentFilter ==
+                                      TransactionFilter.monthly) {
                                     _pickMonthYear();
-                                  } else if (_currentFilter == TransactionFilter.yearly) {
+                                  } else if (_currentFilter ==
+                                      TransactionFilter.yearly) {
                                     _pickYear();
                                   } else {
                                     _pickCustomDate();
@@ -495,11 +508,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                   width: 50,
                                   height: 50,
                                   child: Tooltip(
-                                    message: _currentFilter == TransactionFilter.monthly
+                                    message:
+                                        _currentFilter ==
+                                            TransactionFilter.monthly
                                         ? 'Select Month & Year'
-                                        : (_currentFilter == TransactionFilter.yearly
-                                            ? 'Select Year'
-                                            : 'Select Date'),
+                                        : (_currentFilter ==
+                                                  TransactionFilter.yearly
+                                              ? 'Select Year'
+                                              : 'Select Date'),
                                     child: const Icon(
                                       Icons.calendar_month_rounded,
                                       color: AppTheme.accentOrange,
@@ -520,7 +536,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             children: [
                               ...TransactionFilter.values.map((filter) {
                                 final isSelected = _currentFilter == filter;
-                                final hasPicker = filter == TransactionFilter.daily ||
+                                final hasPicker =
+                                    filter == TransactionFilter.daily ||
                                     filter == TransactionFilter.monthly ||
                                     filter == TransactionFilter.yearly;
 
@@ -546,23 +563,34 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                     onSelected: (_) {
                                       HapticFeedback.selectionClick();
                                       if (filter == TransactionFilter.daily) {
-                                        if (_currentFilter == TransactionFilter.daily) {
+                                        if (_currentFilter ==
+                                            TransactionFilter.daily) {
                                           _pickCustomDate();
                                         } else {
-                                          setState(() => _currentFilter = filter);
+                                          setState(
+                                            () => _currentFilter = filter,
+                                          );
                                         }
-                                      } else if (filter == TransactionFilter.monthly) {
-                                        if (_currentFilter == TransactionFilter.monthly) {
+                                      } else if (filter ==
+                                          TransactionFilter.monthly) {
+                                        if (_currentFilter ==
+                                            TransactionFilter.monthly) {
                                           _pickMonthYear();
                                         } else {
-                                          setState(() => _currentFilter = filter);
+                                          setState(
+                                            () => _currentFilter = filter,
+                                          );
                                           _pickMonthYear();
                                         }
-                                      } else if (filter == TransactionFilter.yearly) {
-                                        if (_currentFilter == TransactionFilter.yearly) {
+                                      } else if (filter ==
+                                          TransactionFilter.yearly) {
+                                        if (_currentFilter ==
+                                            TransactionFilter.yearly) {
                                           _pickYear();
                                         } else {
-                                          setState(() => _currentFilter = filter);
+                                          setState(
+                                            () => _currentFilter = filter,
+                                          );
                                           _pickYear();
                                         }
                                       } else {
@@ -681,8 +709,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                               _pickCustomDate();
                                             }
                                           },
-                                          borderRadius:
-                                              BorderRadius.circular(6),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                           child: Padding(
                                             padding: const EdgeInsets.symmetric(
                                               vertical: 2,
@@ -1004,10 +1033,11 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           final isPending =
               currentTx.paymentMethod.toLowerCase() == 'pending' ||
               currentTx.paymentMethod.toLowerCase() == 'debt';
-          final remainingBalance = (currentTx.totalAmount - currentTx.cashReceived).clamp(
-            0.0,
-            currentTx.totalAmount,
-          );
+          final remainingBalance =
+              (currentTx.totalAmount - currentTx.cashReceived).clamp(
+                0.0,
+                currentTx.totalAmount,
+              );
 
           return ConstrainedBox(
             constraints: BoxConstraints(
@@ -1017,7 +1047,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             child: Container(
               decoration: BoxDecoration(
                 color: theme.cardTheme.color,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
                 border: Border.all(color: AppTheme.borderColor(sheetCtx)),
               ),
               child: SafeArea(
@@ -1049,14 +1081,17 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                         'Order #${currentTx.displayOrderNumber}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleLarge?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: -0.3,
-                                        ),
+                                        style: theme.textTheme.titleLarge
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: -0.3,
+                                            ),
                                       ),
                                     ),
                                     const SizedBox(width: 10),
-                                    _PaymentBadge(method: currentTx.paymentMethod),
+                                    _PaymentBadge(
+                                      method: currentTx.paymentMethod,
+                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
@@ -1139,15 +1174,31 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                 ),
                                 itemBuilder: (ctx, index) {
                                   final item = items[index];
-                                  final netQty = (item['quantity'] as num?)?.toDouble() ?? 0.0;
-                                  final originalQty = (item['original_quantity'] as num?)?.toDouble() ?? netQty;
-                                  final returnedQty = (item['returned_quantity'] as num?)?.toDouble() ?? 0.0;
-                                  final subtotal = (item['subtotal'] as num?)?.toDouble() ?? 0.0;
-                                  final unitCost = (item['unit_cost'] as num?)?.toDouble();
-                                  final itemProfit = (item['profit'] as num?)?.toDouble() ??
-                                      (unitCost != null ? (subtotal - (netQty * unitCost)) : null);
-                                  final isFullyReturned = netQty <= 0 && returnedQty > 0;
-                                  final isPartiallyReturned = returnedQty > 0 && netQty > 0;
+                                  final netQty =
+                                      (item['quantity'] as num?)?.toDouble() ??
+                                      0.0;
+                                  final originalQty =
+                                      (item['original_quantity'] as num?)
+                                          ?.toDouble() ??
+                                      netQty;
+                                  final returnedQty =
+                                      (item['returned_quantity'] as num?)
+                                          ?.toDouble() ??
+                                      0.0;
+                                  final subtotal =
+                                      (item['subtotal'] as num?)?.toDouble() ??
+                                      0.0;
+                                  final unitCost = (item['unit_cost'] as num?)
+                                      ?.toDouble();
+                                  final itemProfit =
+                                      (item['profit'] as num?)?.toDouble() ??
+                                      (unitCost != null
+                                          ? (subtotal - (netQty * unitCost))
+                                          : null);
+                                  final isFullyReturned =
+                                      netQty <= 0 && returnedQty > 0;
+                                  final isPartiallyReturned =
+                                      returnedQty > 0 && netQty > 0;
 
                                   return Padding(
                                     padding: const EdgeInsets.fromLTRB(
@@ -1165,72 +1216,106 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: isFullyReturned
-                                                ? AppTheme.accentRose.withValues(alpha: 0.12)
-                                                : AppTheme.accentOrange.withValues(alpha: 0.12),
-                                            borderRadius: BorderRadius.circular(8),
+                                                ? AppTheme.accentRose
+                                                      .withValues(alpha: 0.12)
+                                                : AppTheme.accentOrange
+                                                      .withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
                                           ),
                                           child: Text(
-                                            isFullyReturned ? '0×' : '${formatQuantity(netQty)}×',
+                                            isFullyReturned
+                                                ? '0×'
+                                                : '${formatQuantity(netQty)}×',
                                             style: TextStyle(
                                               color: isFullyReturned
                                                   ? AppTheme.accentRose
                                                   : AppTheme.accentOrange,
                                               fontWeight: FontWeight.w800,
                                               fontSize: 12,
-                                              fontFeatures: AppTheme.tabularFigures,
+                                              fontFeatures:
+                                                  AppTheme.tabularFigures,
                                             ),
                                           ),
                                         ),
                                         const SizedBox(width: 12),
                                         Expanded(
                                           child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               Text(
-                                                item['product_name'] ?? 'Unknown Item',
+                                                item['product_name'] ??
+                                                    'Unknown Item',
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.w600,
                                                   fontSize: 14,
-                                                  decoration: isFullyReturned ? TextDecoration.lineThrough : null,
-                                                  color: isFullyReturned ? AppTheme.mutedText(sheetCtx) : null,
+                                                  decoration: isFullyReturned
+                                                      ? TextDecoration
+                                                            .lineThrough
+                                                      : null,
+                                                  color: isFullyReturned
+                                                      ? AppTheme.mutedText(
+                                                          sheetCtx,
+                                                        )
+                                                      : null,
                                                 ),
                                               ),
-                                              if (!isFullyReturned && unitCost != null && itemProfit != null)
+                                              if (!isFullyReturned &&
+                                                  unitCost != null &&
+                                                  itemProfit != null)
                                                 Padding(
-                                                  padding: const EdgeInsets.only(top: 2),
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: 2,
+                                                      ),
                                                   child: Text(
                                                     'Cost ₱${unitCost.toStringAsFixed(2)} · Profit ${itemProfit >= 0 ? '+' : '-'}₱${itemProfit.abs().toStringAsFixed(2)}',
                                                     style: TextStyle(
                                                       color: itemProfit >= 0
                                                           ? AppTheme.accentTeal
                                                           : AppTheme.accentRose,
-                                                      fontWeight: FontWeight.w600,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                       fontSize: 11,
-                                                      fontFeatures: AppTheme.tabularFigures,
+                                                      fontFeatures: AppTheme
+                                                          .tabularFigures,
                                                     ),
                                                   ),
                                                 ),
                                               if (isFullyReturned)
                                                 Padding(
-                                                  padding: const EdgeInsets.only(top: 2),
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: 2,
+                                                      ),
                                                   child: Text(
                                                     'RETURNED (${formatQuantity(returnedQty)})',
                                                     style: const TextStyle(
-                                                      color: AppTheme.accentRose,
-                                                      fontWeight: FontWeight.w700,
+                                                      color:
+                                                          AppTheme.accentRose,
+                                                      fontWeight:
+                                                          FontWeight.w700,
                                                       fontSize: 11,
                                                     ),
                                                   ),
                                                 )
                                               else if (isPartiallyReturned)
                                                 Padding(
-                                                  padding: const EdgeInsets.only(top: 2),
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: 2,
+                                                      ),
                                                   child: Text(
                                                     '${formatQuantity(returnedQty)} of ${formatQuantity(originalQty)} returned',
                                                     style: TextStyle(
-                                                      color: AppTheme.mutedText(sheetCtx),
-                                                      fontWeight: FontWeight.w600,
+                                                      color: AppTheme.mutedText(
+                                                        sheetCtx,
+                                                      ),
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                       fontSize: 11,
                                                     ),
                                                   ),
@@ -1243,14 +1328,20 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                           style: TextStyle(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 14,
-                                            color: isFullyReturned ? AppTheme.mutedText(sheetCtx) : null,
-                                            fontFeatures: AppTheme.tabularFigures,
+                                            color: isFullyReturned
+                                                ? AppTheme.mutedText(sheetCtx)
+                                                : null,
+                                            fontFeatures:
+                                                AppTheme.tabularFigures,
                                           ),
                                         ),
                                         if (!isFullyReturned)
                                           IconButton(
-                                            onPressed: () =>
-                                                _showReturnDialog(context, currentTx, item),
+                                            onPressed: () => _showReturnDialog(
+                                              context,
+                                              currentTx,
+                                              item,
+                                            ),
                                             icon: const Icon(
                                               Icons.assignment_return_outlined,
                                               size: 19,
@@ -1260,9 +1351,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                           )
                                         else
                                           const Padding(
-                                            padding: EdgeInsets.symmetric(horizontal: 12),
+                                            padding: EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                            ),
                                             child: Icon(
-                                              Icons.check_circle_outline_rounded,
+                                              Icons
+                                                  .check_circle_outline_rounded,
                                               size: 18,
                                               color: AppTheme.accentRose,
                                             ),
@@ -1285,7 +1379,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                               const SizedBox(height: 8),
                               _ReceiptRow(
                                 label: 'Discount',
-                                value: '-₱${currentTx.discount.toStringAsFixed(2)}',
+                                value:
+                                    '-₱${currentTx.discount.toStringAsFixed(2)}',
                                 valueColor: AppTheme.accentTeal,
                               ),
                               const SizedBox(height: 8),
@@ -1293,12 +1388,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             if (currentTx.paymentMethod == 'cash') ...[
                               _ReceiptRow(
                                 label: 'Cash Received',
-                                value: '₱${currentTx.cashReceived.toStringAsFixed(2)}',
+                                value:
+                                    '₱${currentTx.cashReceived.toStringAsFixed(2)}',
                               ),
                               const SizedBox(height: 8),
                               _ReceiptRow(
                                 label: 'Change Given',
-                                value: '₱${currentTx.change.toStringAsFixed(2)}',
+                                value:
+                                    '₱${currentTx.change.toStringAsFixed(2)}',
                                 valueColor: AppTheme.accentTeal,
                               ),
                               const SizedBox(height: 12),
@@ -1347,7 +1444,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                               'Deposit Paid: ₱${currentTx.cashReceived.toStringAsFixed(2)}',
                                               style: TextStyle(
                                                 fontSize: 11,
-                                                color: AppTheme.mutedText(sheetCtx),
+                                                color: AppTheme.mutedText(
+                                                  sheetCtx,
+                                                ),
                                               ),
                                             ),
                                         ],
@@ -1370,7 +1469,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                             const Divider(height: 16),
                             _ReceiptRow(
                               label: 'Total Amount',
-                              value: '₱${currentTx.totalAmount.toStringAsFixed(2)}',
+                              value:
+                                  '₱${currentTx.totalAmount.toStringAsFixed(2)}',
                               isTotal: true,
                             ),
                             if (currentTx.hasCostData) ...[
@@ -1496,7 +1596,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                                     parentSheetContext: sheetCtx,
                                   );
                                 },
-                                icon: const Icon(Icons.payments_rounded, size: 20),
+                                icon: const Icon(
+                                  Icons.payments_rounded,
+                                  size: 20,
+                                ),
                                 label: Text(
                                   'Collect Payment (₱${remainingBalance.toStringAsFixed(2)})',
                                   style: const TextStyle(
@@ -1600,9 +1703,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
 
     final reasonController = TextEditingController();
-    final quantityController = TextEditingController(text: formatQuantity(netQty));
+    final quantityController = TextEditingController(
+      text: formatQuantity(netQty),
+    );
     final maxQty = netQty;
-    final unitPrice = (item['unit_price'] as num?)?.toDouble() ??
+    final unitPrice =
+        (item['unit_price'] as num?)?.toDouble() ??
         (maxQty > 0 ? ((item['subtotal'] as num).toDouble() / maxQty) : 0.0);
     String? dialogError;
 
@@ -1613,10 +1719,15 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           final inputQty = double.tryParse(quantityController.text) ?? 0.0;
           final validQty = inputQty.clamp(0.0, maxQty);
           final refundAmount = validQty * unitPrice;
-          final newTotal = (tx.totalAmount - refundAmount).clamp(0.0, double.infinity);
+          final newTotal = (tx.totalAmount - refundAmount).clamp(
+            0.0,
+            double.infinity,
+          );
 
           return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
             title: Row(
               children: [
                 Container(
@@ -1638,7 +1749,10 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     children: [
                       Text(
                         'Return ${item['product_name']}',
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 17,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1663,10 +1777,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   TextField(
                     controller: quantityController,
                     decoration: InputDecoration(
-                      labelText: 'Quantity to Return (Max: ${formatQuantity(maxQty)})',
+                      labelText:
+                          'Quantity to Return (Max: ${formatQuantity(maxQty)})',
                       hintText: 'Enter quantity',
                       suffixIcon: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
                         child: Text(
                           'max: ${formatQuantity(maxQty)}',
                           style: TextStyle(
@@ -1676,9 +1794,14 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                           ),
                         ),
                       ),
-                      suffixIconConstraints: const BoxConstraints(minHeight: 0, minWidth: 0),
+                      suffixIconConstraints: const BoxConstraints(
+                        minHeight: 0,
+                        minWidth: 0,
+                      ),
                     ),
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     onChanged: (val) => setDialogState(() {
                       dialogError = null;
                     }),
@@ -1690,7 +1813,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                     decoration: BoxDecoration(
                       color: AppTheme.subtleSurface(dialogCtx),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.borderColor(dialogCtx)),
+                      border: Border.all(
+                        color: AppTheme.borderColor(dialogCtx),
+                      ),
                     ),
                     child: Column(
                       children: [
@@ -1759,15 +1884,24 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   if (dialogError != null) ...[
                     const SizedBox(height: 12),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: AppTheme.accentRose.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.accentRose.withValues(alpha: 0.3)),
+                        border: Border.all(
+                          color: AppTheme.accentRose.withValues(alpha: 0.3),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.error_outline_rounded, color: AppTheme.accentRose, size: 16),
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: AppTheme.accentRose,
+                            size: 16,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -1796,7 +1930,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                   final qty = double.tryParse(quantityController.text) ?? 0.0;
                   if (qty < 0.001 || qty > (maxQty + 0.0001)) {
                     setDialogState(() {
-                      dialogError = 'Invalid quantity (0.001 - ${formatQuantity(maxQty)} allowed)';
+                      dialogError =
+                          'Invalid quantity (0.001 - ${formatQuantity(maxQty)} allowed)';
                     });
                     return;
                   }
@@ -1832,25 +1967,30 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
 
       if (newStock != null && context.mounted) {
         if (newStock >= 0) {
-          context.read<ProductProvider>().applyStockLevels({item['product_id']: newStock});
+          context.read<ProductProvider>().applyStockLevels({
+            item['product_id']: newStock,
+          });
         } else {
           context.read<ProductProvider>().fetchProducts(silent: true);
         }
         // Do NOT pop the order details modal! It updates in real-time.
-        final refundAmount = double.parse((qtyToReturn * unitPrice).toStringAsFixed(2));
-        final newTotal = (tx.totalAmount - refundAmount).clamp(0.0, double.infinity);
+        final refundAmount = double.parse(
+          (qtyToReturn * unitPrice).toStringAsFixed(2),
+        );
+        final newTotal = (tx.totalAmount - refundAmount).clamp(
+          0.0,
+          double.infinity,
+        );
         AppToast.show(
           context,
-          message: 'Returned ${formatQuantity(qtyToReturn)}× ${item['product_name']}. Total updated to ₱${newTotal.toStringAsFixed(2)}.',
+          message:
+              'Returned ${formatQuantity(qtyToReturn)}× ${item['product_name']}. Total updated to ₱${newTotal.toStringAsFixed(2)}.',
         );
       } else if (context.mounted) {
-        final err = context.read<TransactionProvider>().lastActionError ??
+        final err =
+            context.read<TransactionProvider>().lastActionError ??
             'Failed to process return';
-        AppToast.show(
-          context,
-          message: err,
-          isError: true,
-        );
+        AppToast.show(context, message: err, isError: true);
       }
     }
   }
@@ -1939,7 +2079,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                               const SizedBox(height: 10),
                           itemBuilder: (_, i) {
                             final ret = returns[i];
-                            final date = (DateTime.tryParse(ret['date']?.toString() ?? '') ?? DateTime.now()).toLocal();
+                            final date =
+                                (DateTime.tryParse(
+                                          ret['date']?.toString() ?? '',
+                                        ) ??
+                                        DateTime.now())
+                                    .toLocal();
                             return Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
@@ -2141,8 +2286,8 @@ class _ReceiptRow extends StatelessWidget {
             child: Text(
               value,
               style: TextStyle(
-                color: valueColor ??
-                    (isTotal ? AppTheme.accentOrange : onSurface),
+                color:
+                    valueColor ?? (isTotal ? AppTheme.accentOrange : onSurface),
                 fontWeight: isTotal ? FontWeight.w800 : FontWeight.w700,
                 fontSize: isTotal ? 20 : 14,
                 fontFeatures: AppTheme.tabularFigures,
@@ -2303,9 +2448,7 @@ class _TransactionCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: isCompact ? 98 : 150,
-                  ),
+                  constraints: BoxConstraints(maxWidth: isCompact ? 98 : 150),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,

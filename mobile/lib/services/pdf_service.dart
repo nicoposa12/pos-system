@@ -198,11 +198,11 @@ class PdfService {
 
     final cleanStoreName = _clean(storeName).isNotEmpty
         ? _clean(storeName).toUpperCase()
-        : 'TINDAKO STORE';
+        : (_clean(user?.fullName).isNotEmpty
+              ? _clean(user!.fullName).toUpperCase()
+              : 'TINDAKO');
     final cleanStoreAddress = _clean(storeAddress);
-    final phone = _clean(storePhone).isNotEmpty
-        ? _clean(storePhone)
-        : '09XX XXX XXXX';
+    final phone = _clean(storePhone);
     final footerMsg = _clean(receiptFooterNote).isNotEmpty
         ? _clean(receiptFooterNote).toUpperCase()
         : 'THANK YOU FOR YOUR PURCHASE!';
@@ -281,8 +281,10 @@ class PdfService {
                   textAlign: pw.TextAlign.center,
                 ),
               ],
-              pw.SizedBox(height: spacing * 0.25),
-              pw.Text('Tel: $phone', style: headerSubStyle),
+              if (phone.isNotEmpty) ...[
+                pw.SizedBox(height: spacing * 0.25),
+                pw.Text('Tel: $phone', style: headerSubStyle),
+              ],
             ],
           ),
         ),
@@ -715,6 +717,7 @@ class PdfService {
     required String periodLabel,
     required String storeName,
     required String storeAddress,
+    String? storePhone,
   }) async {
     await _loadFonts();
 
@@ -769,17 +772,26 @@ class PdfService {
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
                       pw.Text(
-                        _clean(storeName).toUpperCase(),
+                        (_clean(storeName).isNotEmpty
+                                ? _clean(storeName)
+                                : 'TindaKo')
+                            .toUpperCase(),
                         style: pw.TextStyle(
                           fontSize: 20,
                           fontWeight: pw.FontWeight.bold,
                           color: navyColor,
                         ),
                       ),
-                      pw.Text(
-                        _clean(storeAddress),
-                        style: const pw.TextStyle(fontSize: 10.5),
-                      ),
+                      if (_clean(storeAddress).isNotEmpty)
+                        pw.Text(
+                          _clean(storeAddress),
+                          style: const pw.TextStyle(fontSize: 10.5),
+                        ),
+                      if (_clean(storePhone).isNotEmpty)
+                        pw.Text(
+                          _clean(storePhone),
+                          style: const pw.TextStyle(fontSize: 10),
+                        ),
                     ],
                   ),
                 ),
@@ -940,6 +952,7 @@ class PdfService {
     required String periodLabel,
     required String storeName,
     required String storeAddress,
+    String? storePhone,
   }) async {
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) => buildSalesReportPdfBytes(
@@ -947,6 +960,7 @@ class PdfService {
         periodLabel: periodLabel,
         storeName: storeName,
         storeAddress: storeAddress,
+        storePhone: storePhone,
       ),
       name: 'sales_report_${DateTime.now().millisecondsSinceEpoch}.pdf',
     );

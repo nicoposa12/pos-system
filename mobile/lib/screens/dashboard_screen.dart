@@ -175,9 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              settings.storeName.trim().isNotEmpty
-                                  ? settings.storeName
-                                  : 'TindaKo POS',
+                              settings.effectiveStoreName(user?.fullName),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
