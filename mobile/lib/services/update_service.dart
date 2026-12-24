@@ -18,11 +18,11 @@ class UpdateService {
 
   static const String currentVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '1.0.9',
+    defaultValue: '1.0.10',
   );
   static const int currentBuildNumber = int.fromEnvironment(
     'APP_BUILD_NUMBER',
-    defaultValue: 10,
+    defaultValue: 11,
   );
 
   final ShorebirdUpdater _updater = ShorebirdUpdater();
