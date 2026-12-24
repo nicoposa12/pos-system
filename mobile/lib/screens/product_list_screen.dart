@@ -818,7 +818,6 @@ class _ProductListScreenState extends State<ProductListScreen> {
         }
         return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
-    final smartSuggestions = smartRankedProducts.take(6).toList();
 
     // Unique recent supplier names for one-tap reuse
     final recentSuppliers = <String>[];
@@ -832,23 +831,25 @@ class _ProductListScreenState extends State<ProductListScreen> {
       }
     }
 
-    Product selectedProduct = initialProduct ?? smartRankedProducts.first;
-    final productSearchController = TextEditingController();
+    Product? selectedProduct = initialProduct;
+    final productSearchController = TextEditingController(
+      text: initialProduct?.name ?? '',
+    );
     String productQuery = '';
-    bool showAllProductsList = false;
+    bool showSuggestionsDropdown = false;
     final qtyController = TextEditingController();
     final supplierController = TextEditingController();
     String supplierQuery = '';
     final unitCostController = TextEditingController(
-      text: selectedProduct.costPrice != null
-          ? (selectedProduct.costPrice! % 1 == 0
+      text: selectedProduct?.costPrice != null
+          ? (selectedProduct!.costPrice! % 1 == 0
                 ? selectedProduct.costPrice!.toStringAsFixed(0)
                 : selectedProduct.costPrice!.toString())
           : '',
     );
     final notesController = TextEditingController();
     DateTime deliveryDate = DateTime.now();
-    bool updateCostPrice = selectedProduct.costPrice == null;
+    bool updateCostPrice = selectedProduct?.costPrice == null;
     bool isSaving = false;
     String? errorText;
 
@@ -868,12 +869,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
           child: StatefulBuilder(
           builder: (modalCtx, setModalState) {
             final theme = Theme.of(modalCtx);
+            final activeUnit = selectedProduct?.unit ?? 'pcs';
             final isDecimalUnit = const [
               'kg',
               'g',
               'liter',
               'meter',
-            ].contains(selectedProduct.unit);
+            ].contains(activeUnit);
             final quickSteps = isDecimalUnit
                 ? const [1.0, 5.0, 10.0, 25.0]
                 : const [5.0, 10.0, 20.0, 50.0];
@@ -886,21 +888,20 @@ class _ProductListScreenState extends State<ProductListScreen> {
               deliveryDate.day,
             );
 
-            void selectProduct(Product picked, {bool collapseList = true}) {
+            void selectProduct(Product picked) {
               HapticFeedback.selectionClick();
               setModalState(() {
                 selectedProduct = picked;
+                productSearchController.text = picked.name;
+                productQuery = '';
+                showSuggestionsDropdown = false;
                 unitCostController.text = picked.costPrice != null
                     ? (picked.costPrice! % 1 == 0
                           ? picked.costPrice!.toStringAsFixed(0)
                           : picked.costPrice!.toString())
                     : '';
                 updateCostPrice = picked.costPrice == null;
-                if (collapseList) {
-                  productSearchController.clear();
-                  productQuery = '';
-                  showAllProductsList = false;
-                }
+                errorText = null;
               });
             }
 
@@ -961,6 +962,11 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
             Future<void> submit() async {
               if (isSaving) return;
+              final target = selectedProduct;
+              if (target == null || target.id == null) {
+                setModalState(() => errorText = 'Please select a product.');
+                return;
+              }
               final qty = double.tryParse(qtyController.text.trim());
               if (qty == null || qty <= 0) {
                 setModalState(() => errorText = 'Enter a valid quantity > 0.');
@@ -983,7 +989,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
               try {
                 final updatedProduct = await stockProvider.recordDelivery(
-                  productId: selectedProduct.id!,
+                  productId: target.id!,
                   quantity: qty,
                   deliveryDate: deliveryDate,
                   unitCost: parsedCost,
@@ -1002,7 +1008,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                   AppToast.show(
                     context,
                     message:
-                        'Recorded +${formatQuantity(qty)} ${selectedProduct.unit} delivery for ${selectedProduct.name}',
+                        'Recorded +${formatQuantity(qty)} ${target.unit} delivery for ${target.name}',
                   );
                 }
               } catch (e) {
@@ -1058,14 +1064,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 Container(
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.accentTeal.withValues(
+                                    color: AppTheme.accentOrange.withValues(
                                       alpha: 0.12,
                                     ),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: const Icon(
                                     Icons.local_shipping_outlined,
-                                    color: AppTheme.accentTeal,
+                                    color: AppTheme.accentOrange,
                                     size: 20,
                                   ),
                                 ),
@@ -1100,7 +1106,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             ),
                             const SizedBox(height: 16),
 
-                            // Product picker (searchable + smart suggestions) or locked product summary
+                            // Clean Searchable Product Field (with live suggestions dropdown) or locked product summary
                             if (initialProduct != null)
                               Container(
                                 padding: const EdgeInsets.all(12),
@@ -1119,7 +1125,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            selectedProduct.name,
+                                            initialProduct.name,
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w700,
                                               fontSize: 14.5,
@@ -1129,7 +1135,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            'Current stock: ${selectedProduct.formattedStock}',
+                                            'Current stock: ${initialProduct.formattedStock}',
                                             style: TextStyle(
                                               fontSize: 12,
                                               color: AppTheme.mutedText(
@@ -1146,190 +1152,131 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 ),
                               )
                             else ...[
-                              // Selected Product Summary Card
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.accentTeal.withValues(
-                                    alpha: 0.08,
-                                  ),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: AppTheme.accentTeal.withValues(
-                                      alpha: 0.35,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.inventory_2_outlined,
-                                      size: 18,
-                                      color: AppTheme.accentTeal,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            selectedProduct.name,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 14,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Wrap(
-                                            spacing: 6,
-                                            runSpacing: 2,
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: [
-                                              if (selectedProduct.category !=
-                                                      null &&
-                                                  selectedProduct.category!
-                                                      .trim()
-                                                      .isNotEmpty)
-                                                Text(
-                                                  selectedProduct.category!,
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: AppTheme.mutedText(
-                                                      sheetCtx,
-                                                    ),
-                                                  ),
-                                                ),
-                                              Text(
-                                                'Stock: ${selectedProduct.formattedStock}',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: stockToneColor(
-                                                    selectedProduct,
-                                                  ),
-                                                  fontFeatures:
-                                                      AppTheme.tabularFigures,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => setModalState(
-                                        () => showAllProductsList =
-                                            !showAllProductsList,
-                                      ),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: AppTheme.accentTeal,
-                                        minimumSize: const Size(0, 32),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        showAllProductsList
-                                            ? 'Hide'
-                                            : 'Browse (${validProducts.length})',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-
-                              // Search Product Input (with barcode scan)
                               TextField(
                                 controller: productSearchController,
-                                onChanged: (val) =>
-                                    setModalState(() => productQuery = val),
+                                onTap: () => setModalState(
+                                  () => showSuggestionsDropdown = true,
+                                ),
+                                onChanged: (val) => setModalState(() {
+                                  productQuery = val;
+                                  showSuggestionsDropdown = true;
+                                  if (selectedProduct != null &&
+                                      val.trim().toLowerCase() !=
+                                          selectedProduct!.name.toLowerCase()) {
+                                    selectedProduct = null;
+                                  }
+                                }),
                                 decoration: InputDecoration(
+                                  labelText: 'Product',
                                   hintText:
                                       'Search product, category, or barcode...',
-                                  isDense: true,
-                                  prefixIcon: Icon(
-                                    Icons.search_rounded,
-                                    size: 19,
-                                    color: AppTheme.mutedText(sheetCtx),
+                                  helperText: selectedProduct != null
+                                      ? 'Current stock: ${selectedProduct!.formattedStock}'
+                                      : null,
+                                  helperStyle: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: selectedProduct != null
+                                        ? stockToneColor(selectedProduct!)
+                                        : AppTheme.mutedText(sheetCtx),
                                   ),
-                                  suffixIcon: productQuery.isNotEmpty
-                                      ? IconButton(
-                                          tooltip: 'Clear search',
+                                  prefixIcon: const Icon(
+                                    Icons.search_rounded,
+                                    size: 20,
+                                    color: AppTheme.accentOrange,
+                                  ),
+                                  suffixIcon: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (productSearchController.text.isNotEmpty)
+                                        IconButton(
+                                          tooltip: 'Clear product',
+                                          visualDensity: VisualDensity.compact,
                                           icon: const Icon(
                                             Icons.close_rounded,
                                             size: 18,
                                           ),
                                           onPressed: () {
                                             productSearchController.clear();
-                                            setModalState(
-                                              () => productQuery = '',
-                                            );
+                                            setModalState(() {
+                                              selectedProduct = null;
+                                              productQuery = '';
+                                              showSuggestionsDropdown = true;
+                                            });
                                           },
                                         )
-                                      : IconButton(
-                                          tooltip: 'Scan barcode',
-                                          icon: const Icon(
-                                            Icons.qr_code_scanner_rounded,
-                                            size: 19,
-                                            color: AppTheme.accentTeal,
+                                      else
+                                        IconButton(
+                                          tooltip: showSuggestionsDropdown
+                                              ? 'Hide products'
+                                              : 'Show products',
+                                          visualDensity: VisualDensity.compact,
+                                          icon: Icon(
+                                            showSuggestionsDropdown
+                                                ? Icons.keyboard_arrow_up_rounded
+                                                : Icons
+                                                      .keyboard_arrow_down_rounded,
+                                            size: 20,
+                                            color: AppTheme.mutedText(sheetCtx),
                                           ),
-                                          onPressed: () async {
-                                            final code =
-                                                await Navigator.push<String>(
-                                                  modalCtx,
-                                                  MaterialPageRoute(
-                                                    builder: (_) =>
-                                                        const ScannerScreen(
-                                                          title: 'Scan Product',
-                                                        ),
-                                                  ),
-                                                );
-                                            if (code == null ||
-                                                code.trim().isEmpty ||
-                                                !modalCtx.mounted) {
-                                              return;
-                                            }
-                                            final clean = code
-                                                .trim()
-                                                .toLowerCase();
-                                            final exact = validProducts
-                                                .where(
-                                                  (p) =>
-                                                      p.barcode
-                                                          ?.toLowerCase() ==
-                                                      clean,
-                                                )
-                                                .toList();
-                                            if (exact.isNotEmpty) {
-                                              selectProduct(exact.first);
-                                            } else {
-                                              productSearchController.text =
-                                                  code.trim();
-                                              setModalState(
-                                                () =>
-                                                    productQuery = code.trim(),
-                                              );
-                                            }
-                                          },
+                                          onPressed: () => setModalState(
+                                            () => showSuggestionsDropdown =
+                                                !showSuggestionsDropdown,
+                                          ),
                                         ),
+                                      IconButton(
+                                        tooltip: 'Scan barcode',
+                                        visualDensity: VisualDensity.compact,
+                                        icon: const Icon(
+                                          Icons.qr_code_scanner_rounded,
+                                          size: 19,
+                                          color: AppTheme.accentOrange,
+                                        ),
+                                        onPressed: () async {
+                                          final code =
+                                              await Navigator.push<String>(
+                                                modalCtx,
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      const ScannerScreen(
+                                                        title: 'Scan Product',
+                                                      ),
+                                                ),
+                                              );
+                                          if (code == null ||
+                                              code.trim().isEmpty ||
+                                              !modalCtx.mounted) {
+                                            return;
+                                          }
+                                          final clean = code
+                                              .trim()
+                                              .toLowerCase();
+                                          final exact = validProducts
+                                              .where(
+                                                (p) =>
+                                                    p.barcode?.toLowerCase() ==
+                                                    clean,
+                                              )
+                                              .toList();
+                                          if (exact.isNotEmpty) {
+                                            selectProduct(exact.first);
+                                          } else {
+                                            productSearchController.text =
+                                                code.trim();
+                                            setModalState(() {
+                                              productQuery = code.trim();
+                                              showSuggestionsDropdown = true;
+                                            });
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
 
-                              // Live Search Results OR Browse All List
-                              if (productQuery.trim().isNotEmpty ||
-                                  showAllProductsList) ...[
+                              // Live Ranked Suggestion Dropdown
+                              if (showSuggestionsDropdown) ...[
                                 const SizedBox(height: 6),
                                 Builder(
                                   builder: (ctx) {
@@ -1359,13 +1306,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
                                     return Container(
                                       constraints: const BoxConstraints(
-                                        maxHeight: 190,
+                                        maxHeight: 200,
                                       ),
                                       decoration: BoxDecoration(
                                         color: AppTheme.subtleSurface(ctx),
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(
-                                          color: AppTheme.borderColor(ctx),
+                                          color: AppTheme.accentOrange
+                                              .withValues(alpha: 0.35),
                                         ),
                                       ),
                                       child: ListView.separated(
@@ -1378,7 +1326,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                         itemBuilder: (itemCtx, idx) {
                                           final p = results[idx];
                                           final isSelected =
-                                              p.id == selectedProduct.id;
+                                              p.id == selectedProduct?.id;
                                           final tone = stockToneColor(p);
                                           return InkWell(
                                             onTap: () => selectProduct(p),
@@ -1420,7 +1368,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                                       .w600,
                                                             color: isSelected
                                                                 ? AppTheme
-                                                                      .accentTeal
+                                                                      .accentOrange
                                                                 : null,
                                                           ),
                                                         ),
@@ -1480,7 +1428,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                       Icons.check_rounded,
                                                       size: 16,
                                                       color:
-                                                          AppTheme.accentTeal,
+                                                          AppTheme.accentOrange,
                                                     ),
                                                   ],
                                                 ],
@@ -1491,102 +1439,6 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                       ),
                                     );
                                   },
-                                ),
-                              ] else if (smartSuggestions.length > 1) ...[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.auto_awesome_rounded,
-                                      size: 13,
-                                      color: AppTheme.accentOrange,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Smart Suggestions',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.mutedText(sheetCtx),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: smartSuggestions.map((p) {
-                                    final isSelected =
-                                        p.id == selectedProduct.id;
-                                    final tone = stockToneColor(p);
-                                    return ChoiceChip(
-                                      visualDensity: VisualDensity.compact,
-                                      showCheckmark: false,
-                                      selected: isSelected,
-                                      selectedColor: AppTheme.accentTeal,
-                                      backgroundColor: AppTheme.subtleSurface(
-                                        sheetCtx,
-                                      ),
-                                      side: BorderSide(
-                                        color: isSelected
-                                            ? AppTheme.accentTeal
-                                            : tone.withValues(alpha: 0.35),
-                                      ),
-                                      label: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: BoxDecoration(
-                                              color: isSelected
-                                                  ? Colors.white
-                                                  : tone,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxWidth: 130,
-                                            ),
-                                            child: Text(
-                                              p.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            '· ${stockShortLabel(p)}',
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: isSelected
-                                                  ? Colors.white.withValues(
-                                                      alpha: 0.9,
-                                                    )
-                                                  : tone,
-                                              fontFeatures:
-                                                  AppTheme.tabularFigures,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      labelStyle: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: isSelected
-                                            ? Colors.white
-                                            : theme.colorScheme.onSurface,
-                                      ),
-                                      onSelected: (_) => selectProduct(
-                                        p,
-                                        collapseList: false,
-                                      ),
-                                    );
-                                  }).toList(),
                                 ),
                               ],
                             ],
@@ -1601,12 +1453,11 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     decimal: true,
                                   ),
                               decoration: InputDecoration(
-                                labelText:
-                                    'Quantity Delivered (${selectedProduct.unit})',
+                                labelText: 'Quantity Delivered ($activeUnit)',
                                 hintText: 'e.g. 20',
                                 prefixIcon: const Icon(
                                   Icons.add_box_outlined,
-                                  color: AppTheme.accentTeal,
+                                  color: AppTheme.accentOrange,
                                 ),
                               ),
                             ),
@@ -1621,15 +1472,15 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                   labelStyle: const TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: AppTheme.accentTeal,
+                                    color: AppTheme.accentOrange,
                                     fontFeatures: AppTheme.tabularFigures,
                                   ),
                                   side: BorderSide(
-                                    color: AppTheme.accentTeal.withValues(
+                                    color: AppTheme.accentOrange.withValues(
                                       alpha: 0.35,
                                     ),
                                   ),
-                                  backgroundColor: AppTheme.accentTeal
+                                  backgroundColor: AppTheme.accentOrange
                                       .withValues(alpha: 0.08),
                                   onPressed: () {
                                     final current =
@@ -1686,7 +1537,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                         const Icon(
                                           Icons.calendar_month_rounded,
                                           size: 18,
-                                          color: AppTheme.accentTeal,
+                                          color: AppTheme.accentOrange,
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
@@ -1735,7 +1586,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           onSelected: (_) => setModalState(
                                             () => deliveryDate = today,
                                           ),
-                                          selectedColor: AppTheme.accentTeal,
+                                          selectedColor: AppTheme.accentOrange,
                                           labelStyle: TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w700,
@@ -1752,7 +1603,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           onSelected: (_) => setModalState(
                                             () => deliveryDate = yesterday,
                                           ),
-                                          selectedColor: AppTheme.accentTeal,
+                                          selectedColor: AppTheme.accentOrange,
                                           labelStyle: TextStyle(
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w700,
@@ -1815,7 +1666,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     avatar: const Icon(
                                       Icons.storefront_outlined,
                                       size: 13,
-                                      color: AppTheme.accentIndigo,
+                                      color: AppTheme.accentOrange,
                                     ),
                                     label: Text(supplier),
                                     labelStyle: const TextStyle(
@@ -1841,7 +1692,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               contentPadding: EdgeInsets.zero,
                               dense: true,
                               controlAffinity: ListTileControlAffinity.leading,
-                              activeColor: AppTheme.accentTeal,
+                              activeColor: AppTheme.accentOrange,
                               title: const Text(
                                 'Update product cost price from unit cost',
                                 style: TextStyle(fontSize: 12.5),
@@ -1871,7 +1722,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             ElevatedButton.icon(
                               onPressed: isSaving ? null : submit,
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.accentTeal,
+                                backgroundColor: AppTheme.accentOrange,
                                 foregroundColor: Colors.white,
                                 minimumSize: const Size(double.infinity, 46),
                               ),
@@ -2323,14 +2174,14 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                   Container(
                                     padding: const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
-                                      color: AppTheme.accentTeal.withValues(
+                                      color: AppTheme.accentOrange.withValues(
                                         alpha: 0.12,
                                       ),
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: const Icon(
                                       Icons.local_shipping_outlined,
-                                      color: AppTheme.accentTeal,
+                                      color: AppTheme.accentOrange,
                                       size: 20,
                                     ),
                                   ),
@@ -2388,7 +2239,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           label: const Text('Deliveries'),
                                           selected: deliveriesOnly,
                                           showCheckmark: false,
-                                          selectedColor: AppTheme.accentTeal,
+                                          selectedColor: AppTheme.accentOrange,
                                           labelStyle: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
@@ -2405,7 +2256,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           label: const Text('All Logs'),
                                           selected: !deliveriesOnly,
                                           showCheckmark: false,
-                                          selectedColor: AppTheme.accentIndigo,
+                                          selectedColor: AppTheme.accentOrange,
                                           labelStyle: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
@@ -2430,7 +2281,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                               );
                                             },
                                       style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppTheme.accentTeal,
+                                        backgroundColor: AppTheme.accentOrange,
                                         foregroundColor: Colors.white,
                                         minimumSize: const Size(0, 36),
                                         padding: const EdgeInsets.symmetric(
@@ -2499,7 +2350,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                       side: BorderSide(
                                         color: logPeriod !=
                                                 _DeliveryLogPeriod.all
-                                            ? AppTheme.accentTeal
+                                            ? AppTheme.accentOrange
                                             : AppTheme.borderColor(sheetCtx),
                                       ),
                                     ),
@@ -2526,7 +2377,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                           child: const Icon(
                                             Icons.calendar_month_rounded,
                                             size: 20,
-                                            color: AppTheme.accentTeal,
+                                            color: AppTheme.accentOrange,
                                           ),
                                         ),
                                       ),
@@ -2554,13 +2405,13 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                       visualDensity: VisualDensity.compact,
                                       showCheckmark: false,
                                       selected: selected,
-                                      selectedColor: AppTheme.accentTeal,
+                                      selectedColor: AppTheme.accentOrange,
                                       backgroundColor: AppTheme.subtleSurface(
                                         sheetCtx,
                                       ),
                                       side: BorderSide(
                                         color: selected
-                                            ? AppTheme.accentTeal
+                                            ? AppTheme.accentOrange
                                             : AppTheme.borderColor(sheetCtx),
                                       ),
                                       label: Row(
@@ -2653,7 +2504,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                 const Icon(
                                                   Icons.arrow_drop_down_rounded,
                                                   size: 16,
-                                                  color: AppTheme.accentTeal,
+                                                  color: AppTheme.accentOrange,
                                                 ),
                                               ],
                                             ),
@@ -2752,7 +2603,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               const Padding(
                                 padding: EdgeInsets.all(28),
                                 child: CircularProgressIndicator(
-                                  color: AppTheme.accentTeal,
+                                  color: AppTheme.accentOrange,
                                 ),
                               )
                             else if (items.isEmpty)
@@ -3199,7 +3050,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               },
                         icon: const Icon(
                           Icons.local_shipping_outlined,
-                          color: AppTheme.accentTeal,
+                          color: AppTheme.accentOrange,
                         ),
                       )
                     else
@@ -3218,9 +3069,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               horizontal: isWide ? 14 : 10,
                               vertical: 8,
                             ),
-                            foregroundColor: AppTheme.accentTeal,
+                            foregroundColor: AppTheme.accentOrange,
                             side: BorderSide(
-                              color: AppTheme.accentTeal.withValues(
+                              color: AppTheme.accentOrange.withValues(
                                 alpha: 0.35,
                               ),
                             ),

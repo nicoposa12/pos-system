@@ -670,14 +670,12 @@ void main() {
         expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
       }
 
-      // Open Record Stock Delivery sheet -> smart suggestions prioritize Out/Low stock
+      // Open Record Stock Delivery sheet -> clean searchable product picker without cluttered boxes
       await tester.tap(find.text('Record Delivery'));
       await tester.pumpAndSettle();
 
       expect(find.text('Record Stock Delivery'), findsOneWidget);
-      expect(find.text('Smart Suggestions'), findsOneWidget);
-      // Out-of-stock Red Horse 1L is pre-selected first by smart priority
-      expect(find.text('Stock: 0 bottle'), findsOneWidget);
+      expect(find.text('Smart Suggestions'), findsNothing);
       // Recent supplier chip appears for one-tap fill
       expect(find.text('Rice Mill Co'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -697,11 +695,11 @@ void main() {
         find.descendant(
           of: find.byType(BottomSheet),
           matching: find.text('Jasmine Rice'),
-        ),
+        ).last,
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Stock: 30 kg'), findsOneWidget);
+      expect(find.text('Current stock: 30 kg'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

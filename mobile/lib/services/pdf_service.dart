@@ -2152,7 +2152,7 @@ class PdfService {
     final mutedColor = PdfColor.fromHex('#64748B');
     final softBg = PdfColor.fromHex('#F8FAFC');
 
-    final badgeColor = deliveriesOnly ? tealColor : indigoColor;
+    final badgeColor = deliveriesOnly ? orangeColor : navyColor;
     final reportTitle = deliveriesOnly
         ? 'SUPPLIER DELIVERIES'
         : 'STOCK MOVEMENT LOGS';
