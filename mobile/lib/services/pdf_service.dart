@@ -2096,6 +2096,530 @@ class PdfService {
     await Printing.sharePdf(bytes: bytes, filename: safeName);
     return 'shared';
   }
+
+  /// Builds an A4 PDF byte buffer for Supplier Deliveries or All Stock Movement
+  /// Logs filtered by period (`All Time`, `Daily`, `Weekly`, `Monthly`, `Yearly`)
+  /// and optional product category.
+  static Future<Uint8List> buildStockMovementsReportPdfBytes({
+    required List<StockMovement> movements,
+    required bool deliveriesOnly,
+    required String periodTypeLabel,
+    required String periodRangeLabel,
+    String? categoryLabel,
+    required String storeName,
+    required String storeAddress,
+    String? storePhone,
+    Map<int, Product> productsById = const {},
+  }) async {
+    await _loadFonts();
+
+    final hasPeso = _cachedFontPeso != null;
+    final fontFallbackList =
+        hasPeso ? <pw.Font>[_cachedFontPeso!] : const <pw.Font>[];
+    final currency = hasPeso ? '₱' : 'P';
+
+    final fontRegular = _cachedFontMono ?? pw.Font.helvetica();
+    final fontBold = _cachedFontMonoBold ?? pw.Font.helveticaBold();
+
+    final moneyFmt = NumberFormat('#,##0.00');
+    final dateFmt = DateFormat('MMM d, yyyy');
+    final dateGenerated = DateFormat(
+      'MMM d, yyyy - h:mm a',
+    ).format(DateTime.now());
+
+    final totalDeliveredQty = movements
+        .where((m) => m.isDelivery)
+        .fold<double>(0.0, (sum, m) => sum + m.quantity);
+    final totalNetQty = movements.fold<double>(
+      0.0,
+      (sum, m) => sum + m.quantity,
+    );
+    final deliveryCostMovements = movements.where(
+      (m) => m.isDelivery && m.unitCost != null && m.quantity > 0,
+    );
+    final hasCostData = deliveryCostMovements.isNotEmpty;
+    final totalDeliveryCost = deliveryCostMovements.fold<double>(
+      0.0,
+      (sum, m) => sum + (m.quantity * m.unitCost!),
+    );
+
+    final navyColor = PdfColor.fromHex('#131D2E');
+    final tealColor = PdfColor.fromHex('#0D9488');
+    final indigoColor = PdfColor.fromHex('#4F46E5');
+    final orangeColor = PdfColor.fromHex('#F97316');
+    final roseColor = PdfColor.fromHex('#E11D48');
+    final borderColor = PdfColor.fromHex('#E2E8F0');
+    final mutedColor = PdfColor.fromHex('#64748B');
+    final softBg = PdfColor.fromHex('#F8FAFC');
+
+    final badgeColor = deliveriesOnly ? tealColor : indigoColor;
+    final reportTitle = deliveriesOnly
+        ? 'SUPPLIER DELIVERIES'
+        : 'STOCK MOVEMENT LOGS';
+
+    String formatMoney(double value) => '$currency${moneyFmt.format(value)}';
+
+    final cleanStore = _clean(storeName).isNotEmpty
+        ? _clean(storeName)
+        : 'TindaKo';
+    final cleanAddress = _clean(storeAddress);
+    final cleanPhone = _clean(storePhone);
+    final cleanCategory = (categoryLabel != null &&
+            categoryLabel.trim().isNotEmpty &&
+            categoryLabel.trim() != 'All')
+        ? _clean(categoryLabel)
+        : null;
+
+    final tableHeaders = deliveriesOnly
+        ? <String>[
+            'Date',
+            'Product',
+            'Category',
+            'Qty',
+            'Stock Change',
+            'Supplier / Notes',
+          ]
+        : <String>[
+            'Date',
+            'Product',
+            'Category',
+            'Type',
+            'Qty',
+            'Stock Change',
+            'Supplier / Notes',
+          ];
+
+    final tableRows = <List<String>>[];
+    for (final m in movements) {
+      final product = productsById[m.productId];
+      final rawName = m.productName ?? product?.name ?? 'Product #${m.productId}';
+      final cleanName = _clean(rawName);
+      final rawCat = m.productCategory ?? product?.category;
+      final cleanCat = (rawCat != null && rawCat.trim().isNotEmpty)
+          ? _clean(rawCat)
+          : '-';
+      final rawUnit = m.productUnit ?? product?.unit;
+      final unitSuffix = (rawUnit != null && rawUnit.trim().isNotEmpty)
+          ? ' ${_clean(rawUnit)}'
+          : '';
+      final qtySign = m.quantity >= 0 ? '+' : '-';
+      final qtyStr = '$qtySign${formatQuantity(m.quantity.abs())}$unitSuffix';
+      final stockStr = (m.stockBefore != null && m.stockAfter != null)
+          ? '${formatQuantity(m.stockBefore!)} -> ${formatQuantity(m.stockAfter!)}'
+          : '-';
+
+      final metaParts = <String>[];
+      if (m.supplierName != null && m.supplierName!.trim().isNotEmpty) {
+        metaParts.add(_clean(m.supplierName!));
+      }
+      if (m.unitCost != null && m.isDelivery) {
+        metaParts.add('Cost ${formatMoney(m.unitCost!)}');
+      }
+      if (m.notes != null && m.notes!.trim().isNotEmpty) {
+        metaParts.add(_clean(m.notes!));
+      }
+      final details = metaParts.isEmpty ? '-' : metaParts.join(' | ');
+
+      if (deliveriesOnly) {
+        tableRows.add([
+          dateFmt.format(m.deliveryDate),
+          cleanName,
+          cleanCat,
+          qtyStr,
+          stockStr,
+          details,
+        ]);
+      } else {
+        tableRows.add([
+          dateFmt.format(m.deliveryDate),
+          cleanName,
+          cleanCat,
+          m.isDelivery ? 'Delivery' : 'Adjust',
+          qtyStr,
+          stockStr,
+          details,
+        ]);
+      }
+    }
+
+    final columnWidths = deliveriesOnly
+        ? <int, pw.TableColumnWidth>{
+            0: const pw.FlexColumnWidth(1.25),
+            1: const pw.FlexColumnWidth(2.0),
+            2: const pw.FlexColumnWidth(1.25),
+            3: const pw.FlexColumnWidth(1.05),
+            4: const pw.FlexColumnWidth(1.35),
+            5: const pw.FlexColumnWidth(2.1),
+          }
+        : <int, pw.TableColumnWidth>{
+            0: const pw.FlexColumnWidth(1.15),
+            1: const pw.FlexColumnWidth(1.8),
+            2: const pw.FlexColumnWidth(1.15),
+            3: const pw.FlexColumnWidth(0.85),
+            4: const pw.FlexColumnWidth(0.95),
+            5: const pw.FlexColumnWidth(1.25),
+            6: const pw.FlexColumnWidth(1.85),
+          };
+
+    final cellAlignments = deliveriesOnly
+        ? <int, pw.Alignment>{
+            0: pw.Alignment.centerLeft,
+            1: pw.Alignment.centerLeft,
+            2: pw.Alignment.centerLeft,
+            3: pw.Alignment.centerRight,
+            4: pw.Alignment.center,
+            5: pw.Alignment.centerLeft,
+          }
+        : <int, pw.Alignment>{
+            0: pw.Alignment.centerLeft,
+            1: pw.Alignment.centerLeft,
+            2: pw.Alignment.centerLeft,
+            3: pw.Alignment.center,
+            4: pw.Alignment.centerRight,
+            5: pw.Alignment.center,
+            6: pw.Alignment.centerLeft,
+          };
+
+    pw.Widget buildSummaryBox({
+      required String label,
+      required String value,
+      PdfColor? valueColor,
+      String? subtext,
+    }) {
+      return pw.Expanded(
+        child: pw.Container(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: pw.BoxDecoration(
+            color: softBg,
+            borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+            border: pw.Border.all(color: borderColor, width: 0.8),
+          ),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                label.toUpperCase(),
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: mutedColor,
+                  letterSpacing: 0.4,
+                ),
+              ),
+              pw.SizedBox(height: 4),
+              pw.Text(
+                value,
+                style: pw.TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: valueColor ?? navyColor,
+                ),
+              ),
+              if (subtext != null) ...[
+                pw.SizedBox(height: 2),
+                pw.Text(
+                  subtext,
+                  style: pw.TextStyle(fontSize: 7.5, color: mutedColor),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    final pdf = pw.Document(
+      theme: pw.ThemeData.withFont(
+        base: fontRegular,
+        bold: fontBold,
+        fontFallback: fontFallbackList,
+      ),
+    );
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.fromLTRB(26, 26, 26, 30),
+        footer: (pw.Context context) => pw.Container(
+          margin: const pw.EdgeInsets.only(top: 12),
+          padding: const pw.EdgeInsets.only(top: 6),
+          decoration: pw.BoxDecoration(
+            border: pw.Border(
+              top: pw.BorderSide(color: borderColor, width: 0.7),
+            ),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                '$cleanStore - ${deliveriesOnly ? 'Supplier Deliveries' : 'Stock Logs'} (${_clean(periodTypeLabel)})',
+                style: pw.TextStyle(fontSize: 8.5, color: mutedColor),
+              ),
+              pw.Text(
+                'Page ${context.pageNumber} of ${context.pagesCount}',
+                style: pw.TextStyle(fontSize: 8.5, color: mutedColor),
+              ),
+            ],
+          ),
+        ),
+        build: (pw.Context context) => [
+          // Header
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      cleanStore.toUpperCase(),
+                      style: pw.TextStyle(
+                        fontSize: 18,
+                        fontWeight: pw.FontWeight.bold,
+                        color: navyColor,
+                      ),
+                    ),
+                    if (cleanAddress.isNotEmpty) ...[
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        cleanAddress,
+                        style: pw.TextStyle(fontSize: 9.5, color: mutedColor),
+                      ),
+                    ],
+                    if (cleanPhone.isNotEmpty) ...[
+                      pw.SizedBox(height: 1),
+                      pw.Text(
+                        cleanPhone,
+                        style: pw.TextStyle(fontSize: 9.5, color: mutedColor),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              pw.SizedBox(width: 16),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Container(
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: pw.BoxDecoration(
+                      color: badgeColor,
+                      borderRadius: const pw.BorderRadius.all(
+                        pw.Radius.circular(4),
+                      ),
+                    ),
+                    child: pw.Text(
+                      '$reportTitle (${_clean(periodTypeLabel).toUpperCase()})',
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.white,
+                      ),
+                    ),
+                  ),
+                  pw.SizedBox(height: 5),
+                  pw.Text(
+                    _clean(periodRangeLabel),
+                    style: pw.TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: pw.FontWeight.bold,
+                      color: navyColor,
+                    ),
+                  ),
+                  if (cleanCategory != null) ...[
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      'Category: $cleanCategory',
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        fontWeight: pw.FontWeight.bold,
+                        color: orangeColor,
+                      ),
+                    ),
+                  ],
+                  pw.SizedBox(height: 2),
+                  pw.Text(
+                    'Generated: $dateGenerated',
+                    style: pw.TextStyle(fontSize: 8.5, color: mutedColor),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          pw.Divider(color: borderColor, thickness: 1),
+          pw.SizedBox(height: 12),
+
+          // Summary KPI Strip
+          pw.Row(
+            children: [
+              buildSummaryBox(
+                label: deliveriesOnly ? 'Deliveries' : 'Total Logs',
+                value: '${movements.length}',
+                valueColor: badgeColor,
+              ),
+              pw.SizedBox(width: 8),
+              buildSummaryBox(
+                label: 'Units Delivered',
+                value: '+${formatQuantity(totalDeliveredQty)}',
+                valueColor: tealColor,
+              ),
+              if (!deliveriesOnly) ...[
+                pw.SizedBox(width: 8),
+                buildSummaryBox(
+                  label: 'Net Stock Change',
+                  value:
+                      '${totalNetQty >= 0 ? '+' : '-'}${formatQuantity(totalNetQty.abs())}',
+                  valueColor: totalNetQty < 0 ? roseColor : indigoColor,
+                ),
+              ],
+              if (hasCostData) ...[
+                pw.SizedBox(width: 8),
+                buildSummaryBox(
+                  label: 'Est. Delivery Cost',
+                  value: formatMoney(totalDeliveryCost),
+                  valueColor: orangeColor,
+                ),
+              ],
+            ],
+          ),
+          pw.SizedBox(height: 16),
+
+          // Logs Table
+          if (tableRows.isEmpty)
+            pw.Container(
+              padding: const pw.EdgeInsets.all(24),
+              alignment: pw.Alignment.center,
+              decoration: pw.BoxDecoration(
+                color: softBg,
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                border: pw.Border.all(color: borderColor),
+              ),
+              child: pw.Text(
+                'No stock movements recorded for this filter.',
+                style: pw.TextStyle(fontSize: 11, color: mutedColor),
+              ),
+            )
+          else
+            pw.TableHelper.fromTextArray(
+              context: context,
+              headers: tableHeaders,
+              data: tableRows,
+              columnWidths: columnWidths,
+              headerStyle: pw.TextStyle(
+                fontSize: 8.5,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white,
+              ),
+              headerDecoration: pw.BoxDecoration(color: navyColor),
+              headerAlignment: pw.Alignment.centerLeft,
+              headerAlignments: cellAlignments,
+              cellStyle: const pw.TextStyle(fontSize: 8.5),
+              cellPadding: const pw.EdgeInsets.symmetric(
+                horizontal: 5,
+                vertical: 5,
+              ),
+              cellAlignments: cellAlignments,
+              oddRowDecoration: pw.BoxDecoration(color: softBg),
+              border: pw.TableBorder(
+                horizontalInside: pw.BorderSide(
+                  color: borderColor,
+                  width: 0.5,
+                ),
+                bottom: pw.BorderSide(color: borderColor, width: 0.8),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return pdf.save();
+  }
+
+  /// Opens the native Print / PDF Preview dialog for Supplier Deliveries / Stock Logs.
+  static Future<void> generateStockMovementsReport({
+    required List<StockMovement> movements,
+    required bool deliveriesOnly,
+    required String periodTypeLabel,
+    required String periodRangeLabel,
+    String? categoryLabel,
+    required String storeName,
+    required String storeAddress,
+    String? storePhone,
+    Map<int, Product> productsById = const {},
+    String? fileName,
+  }) async {
+    final safeName = fileName ??
+        'stock_${deliveriesOnly ? 'deliveries' : 'logs'}_${periodTypeLabel.toLowerCase().replaceAll(' ', '_')}.pdf';
+    await Printing.layoutPdf(
+      name: safeName,
+      format: PdfPageFormat.a4,
+      onLayout: (PdfPageFormat format) => buildStockMovementsReportPdfBytes(
+        movements: movements,
+        deliveriesOnly: deliveriesOnly,
+        periodTypeLabel: periodTypeLabel,
+        periodRangeLabel: periodRangeLabel,
+        categoryLabel: categoryLabel,
+        storeName: storeName,
+        storeAddress: storeAddress,
+        storePhone: storePhone,
+        productsById: productsById,
+      ),
+    );
+  }
+
+  /// Saves the Supplier Deliveries / Stock Logs PDF on desktop via OS Save dialog,
+  /// or opens the native share sheet on mobile/web.
+  static Future<String?> saveOrShareStockMovementsReport({
+    required List<StockMovement> movements,
+    required bool deliveriesOnly,
+    required String periodTypeLabel,
+    required String periodRangeLabel,
+    String? categoryLabel,
+    required String storeName,
+    required String storeAddress,
+    String? storePhone,
+    Map<int, Product> productsById = const {},
+    String? fileName,
+  }) async {
+    final safeName = fileName ??
+        'stock_${deliveriesOnly ? 'deliveries' : 'logs'}_${periodTypeLabel.toLowerCase().replaceAll(' ', '_')}.pdf';
+    final bytes = await buildStockMovementsReportPdfBytes(
+      movements: movements,
+      deliveriesOnly: deliveriesOnly,
+      periodTypeLabel: periodTypeLabel,
+      periodRangeLabel: periodRangeLabel,
+      categoryLabel: categoryLabel,
+      storeName: storeName,
+      storeAddress: storeAddress,
+      storePhone: storePhone,
+      productsById: productsById,
+    );
+
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    if (isDesktop) {
+      final selectedPath = await FilePicker.saveFile(
+        dialogTitle: 'Save Stock Deliveries PDF Report',
+        fileName: safeName,
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      if (selectedPath == null || selectedPath.trim().isEmpty) return null;
+      final finalPath = selectedPath.toLowerCase().endsWith('.pdf')
+          ? selectedPath
+          : '$selectedPath.pdf';
+      await File(finalPath).writeAsBytes(bytes, flush: true);
+      return finalPath;
+    }
+
+    await Printing.sharePdf(bytes: bytes, filename: safeName);
+    return 'shared';
+  }
 }
 
 /// Custom receipt page that adapts its width/height aspect ratio when rendered

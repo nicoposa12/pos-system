@@ -34,6 +34,7 @@ class StockMovement {
   final int productId;
   final String? productName;
   final String? productUnit;
+  final String? productCategory;
   final String type; // 'delivery' | 'adjustment'
   final double quantity; // signed delta (+ restock/add, - deduction)
   final double? stockBefore;
@@ -51,6 +52,7 @@ class StockMovement {
     required this.productId,
     this.productName,
     this.productUnit,
+    this.productCategory,
     this.type = 'delivery',
     required this.quantity,
     this.stockBefore,
@@ -88,6 +90,9 @@ class StockMovement {
           product?['name']?.toString() ?? json['product_name']?.toString(),
       productUnit:
           product?['unit']?.toString() ?? json['product_unit']?.toString(),
+      productCategory:
+          product?['category']?.toString() ??
+          json['product_category']?.toString(),
       type: json['type']?.toString() ?? 'delivery',
       quantity: _tryDouble(json['quantity']) ?? 0.0,
       stockBefore: _tryDouble(json['stock_before']),

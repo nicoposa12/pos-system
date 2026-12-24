@@ -462,7 +462,7 @@ void main() {
       expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');
     });
 
-    testWidgets('ProductListScreen shows delivery date chip and opens Supplier Deliveries sheet cleanly on 320x568', (
+    testWidgets('ProductListScreen shows delivery date chip, searchable deliveries log, and Record Delivery smart suggestions on 320x568', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(320, 568);
@@ -482,6 +482,29 @@ void main() {
           stock: 30,
           lastDeliveryDate: delDate,
           unit: 'kg',
+          barcode: '4800012345',
+          createdAt: now,
+        ),
+        Product(
+          id: 2,
+          userId: 1,
+          name: 'Coke Mismo',
+          category: 'Drinks',
+          price: 25,
+          costPrice: 17,
+          stock: 2,
+          unit: 'pcs',
+          createdAt: now,
+        ),
+        Product(
+          id: 3,
+          userId: 1,
+          name: 'Red Horse 1L',
+          category: 'Drinks',
+          price: 120,
+          costPrice: 95,
+          stock: 0,
+          unit: 'bottle',
           createdAt: now,
         ),
       ];
@@ -492,13 +515,30 @@ void main() {
           productId: 1,
           productName: 'Jasmine Rice',
           productUnit: 'kg',
+          productCategory: 'Grains',
           type: 'delivery',
           quantity: 15,
           stockBefore: 15,
           stockAfter: 30,
+          unitCost: 48,
           supplierName: 'Rice Mill Co',
           deliveryDate: delDate,
           createdAt: now,
+        ),
+        StockMovement(
+          id: 2,
+          userId: 1,
+          productId: 2,
+          productName: 'Coke Mismo',
+          productUnit: 'pcs',
+          productCategory: 'Drinks',
+          type: 'adjustment',
+          quantity: -2,
+          stockBefore: 4,
+          stockAfter: 2,
+          deliveryDate: DateTime(now.year - 1, 5, 10),
+          notes: 'Damaged bottles',
+          createdAt: DateTime(now.year - 1, 5, 10),
         ),
       ];
 
@@ -517,12 +557,151 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      // Open Supplier Deliveries sheet
+      // Open Supplier Deliveries sheet and verify search, category, period, and Print PDF
       await tester.tap(find.byTooltip('Supplier Deliveries'));
       await tester.pumpAndSettle();
 
       expect(find.text('Supplier Deliveries'), findsOneWidget);
       expect(find.text('+15 kg'), findsOneWidget);
+      expect(find.text('Print PDF'), findsOneWidget);
+
+      // Switch to All Logs -> shows both Jasmine Rice (+15 kg) and Coke Mismo (-2 pcs)
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('All Logs'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('-2 pcs'),
+        120,
+        scrollable: find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      expect(find.text('-2 pcs'), findsOneWidget);
+
+      // Filter by category "Drinks" inside All Logs -> hides Grains delivery, keeps Drinks adjustment
+      final drinksChip = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Drinks'),
+      );
+      await tester.ensureVisible(drinksChip);
+      await tester.tap(drinksChip);
+      await tester.pumpAndSettle();
+      expect(find.text('-2 pcs'), findsOneWidget);
+      expect(find.text('+15 kg'), findsNothing);
+
+      // Reset category to All and test Daily / Weekly / Monthly / Yearly period chips
+      final catAllChip = find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text('All'),
+          )
+          .last;
+      await tester.ensureVisible(catAllChip);
+      await tester.tap(catAllChip);
+      await tester.pumpAndSettle();
+
+      for (final periodLabel in const ['Daily', 'Weekly', 'Monthly', 'Yearly']) {
+        final periodChip = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text(periodLabel),
+        );
+        await tester.ensureVisible(periodChip);
+        await tester.tap(periodChip);
+        await tester.pumpAndSettle();
+        expect(find.text('+15 kg'), findsOneWidget);
+        expect(find.text('-2 pcs'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+
+      // Step Yearly backward (<) to last year -> finds last year's Coke Mismo adjustment!
+      final prevBtn = find.byTooltip('Previous');
+      await tester.ensureVisible(prevBtn);
+      await tester.tap(prevBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('-2 pcs'), findsOneWidget);
+      expect(find.text('+15 kg'), findsNothing);
+
+      // Step Yearly forward (>) back to current year -> finds Jasmine Rice delivery!
+      final nextBtn = find.byTooltip('Next');
+      await tester.ensureVisible(nextBtn);
+      await tester.tap(nextBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('+15 kg'), findsOneWidget);
+
+      // Back to Deliveries tab + test search
+      final deliveriesChip = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Deliveries'),
+      );
+      await tester.ensureVisible(deliveriesChip);
+      await tester.tap(deliveriesChip);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(TextField),
+        ),
+        'Rice Mill',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('+15 kg'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Verify Stock Movements PDF builds cleanly for both Deliveries & All Logs
+      for (final deliveriesOnly in const [true, false]) {
+        final bytes = await PdfService.buildStockMovementsReportPdfBytes(
+          movements: deliveriesOnly ? [movements.first] : movements,
+          deliveriesOnly: deliveriesOnly,
+          periodTypeLabel: 'Monthly',
+          periodRangeLabel: DateFormat('MMMM yyyy').format(now),
+          categoryLabel: 'Grains',
+          storeName: 'LAKLAK EN RELAX',
+          storeAddress: '',
+          storePhone: '',
+          productsById: {for (final p in products) p.id!: p},
+        );
+        expect(bytes.length, greaterThan(1000));
+        expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      }
+
+      // Open Record Stock Delivery sheet -> smart suggestions prioritize Out/Low stock
+      await tester.tap(find.text('Record Delivery'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Record Stock Delivery'), findsOneWidget);
+      expect(find.text('Smart Suggestions'), findsOneWidget);
+      // Out-of-stock Red Horse 1L is pre-selected first by smart priority
+      expect(find.text('Stock: 0 bottle'), findsOneWidget);
+      // Recent supplier chip appears for one-tap fill
+      expect(find.text('Rice Mill Co'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Search for Jasmine Rice by name/barcode inside Record Delivery picker
+      final searchBox = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.widgetWithText(
+          TextField,
+          'Search product, category, or barcode...',
+        ),
+      );
+      await tester.enterText(searchBox, 'Jasmine');
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Jasmine Rice'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stock: 30 kg'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

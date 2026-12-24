@@ -12,6 +12,7 @@ import '../providers/settings_provider.dart';
 import '../providers/stock_movement_provider.dart';
 import '../services/pdf_service.dart';
 import '../widgets/app_toast.dart';
+import '../widgets/period_picker_dialogs.dart';
 import '../widgets/product_image_view.dart';
 import '../widgets/order_details_modal.dart';
 import '../widgets/skeleton.dart';
@@ -21,6 +22,8 @@ import 'scanner_screen.dart';
 enum StockFilter { all, inStock, lowStock, outOfStock }
 
 enum InventorySort { nameAsc, stockLowFirst, priceHighFirst, profitHighFirst }
+
+enum _DeliveryLogPeriod { all, daily, weekly, monthly, yearly }
 
 class ProductListScreen extends StatefulWidget {
   final ValueNotifier<StockFilter?>? filterRequest;
@@ -786,9 +789,56 @@ class _ProductListScreenState extends State<ProductListScreen> {
       return;
     }
 
-    Product selectedProduct = initialProduct ?? validProducts.first;
+    // Build smart suggestions: Out of Stock -> Low Stock -> Recently Delivered -> Alphabetical
+    final recentDeliveredIds = <int>[];
+    for (final m in stockProvider.deliveries) {
+      if (!recentDeliveredIds.contains(m.productId)) {
+        recentDeliveredIds.add(m.productId);
+      }
+    }
+    int smartPriority(Product p) {
+      if (p.stock <= 0) return 0;
+      if (p.stock <= 5) return 1;
+      if (p.id != null && recentDeliveredIds.contains(p.id)) return 2;
+      return 3;
+    }
+
+    final smartRankedProducts = List<Product>.of(validProducts)
+      ..sort((a, b) {
+        final pa = smartPriority(a);
+        final pb = smartPriority(b);
+        if (pa != pb) return pa.compareTo(pb);
+        if (pa <= 1) {
+          final cmpStock = a.stock.compareTo(b.stock);
+          if (cmpStock != 0) return cmpStock;
+        } else if (pa == 2) {
+          final ra = recentDeliveredIds.indexOf(a.id!);
+          final rb = recentDeliveredIds.indexOf(b.id!);
+          if (ra != rb) return ra.compareTo(rb);
+        }
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    final smartSuggestions = smartRankedProducts.take(6).toList();
+
+    // Unique recent supplier names for one-tap reuse
+    final recentSuppliers = <String>[];
+    for (final m in stockProvider.deliveries) {
+      final s = m.supplierName?.trim();
+      if (s != null &&
+          s.isNotEmpty &&
+          !recentSuppliers.any((e) => e.toLowerCase() == s.toLowerCase())) {
+        recentSuppliers.add(s);
+        if (recentSuppliers.length >= 5) break;
+      }
+    }
+
+    Product selectedProduct = initialProduct ?? smartRankedProducts.first;
+    final productSearchController = TextEditingController();
+    String productQuery = '';
+    bool showAllProductsList = false;
     final qtyController = TextEditingController();
     final supplierController = TextEditingController();
+    String supplierQuery = '';
     final unitCostController = TextEditingController(
       text: selectedProduct.costPrice != null
           ? (selectedProduct.costPrice! % 1 == 0
@@ -807,7 +857,15 @@ class _ProductListScreenState extends State<ProductListScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
-        return StatefulBuilder(
+        return _ModalControllerScope(
+          onDispose: () {
+            productSearchController.dispose();
+            qtyController.dispose();
+            supplierController.dispose();
+            unitCostController.dispose();
+            notesController.dispose();
+          },
+          child: StatefulBuilder(
           builder: (modalCtx, setModalState) {
             final theme = Theme.of(modalCtx);
             final isDecimalUnit = const [
@@ -827,6 +885,79 @@ class _ProductListScreenState extends State<ProductListScreen> {
               deliveryDate.month,
               deliveryDate.day,
             );
+
+            void selectProduct(Product picked, {bool collapseList = true}) {
+              HapticFeedback.selectionClick();
+              setModalState(() {
+                selectedProduct = picked;
+                unitCostController.text = picked.costPrice != null
+                    ? (picked.costPrice! % 1 == 0
+                          ? picked.costPrice!.toStringAsFixed(0)
+                          : picked.costPrice!.toString())
+                    : '';
+                updateCostPrice = picked.costPrice == null;
+                if (collapseList) {
+                  productSearchController.clear();
+                  productQuery = '';
+                  showAllProductsList = false;
+                }
+              });
+            }
+
+            List<Product> matchingProducts() {
+              final q = productQuery.trim().toLowerCase();
+              if (q.isEmpty) return smartRankedProducts;
+              final matches = validProducts.where((p) {
+                return p.name.toLowerCase().contains(q) ||
+                    (p.category?.toLowerCase().contains(q) ?? false) ||
+                    (p.barcode?.toLowerCase().contains(q) ?? false);
+              }).toList();
+              int matchRank(Product p) {
+                if (p.barcode != null && p.barcode!.toLowerCase() == q) {
+                  return 0;
+                }
+                final lowerName = p.name.toLowerCase();
+                if (lowerName == q) return 1;
+                if (lowerName.startsWith(q)) return 2;
+                if (lowerName.contains(q)) return 3;
+                return 4;
+              }
+
+              matches.sort((a, b) {
+                final ra = matchRank(a);
+                final rb = matchRank(b);
+                if (ra != rb) return ra.compareTo(rb);
+                final cmpStock = a.stock.compareTo(b.stock);
+                if (cmpStock != 0) return cmpStock;
+                return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+              });
+              return matches;
+            }
+
+            final filteredSuppliers = supplierQuery.trim().isEmpty
+                ? recentSuppliers
+                : recentSuppliers
+                      .where(
+                        (s) =>
+                            s.toLowerCase().contains(
+                              supplierQuery.trim().toLowerCase(),
+                            ) &&
+                            s.toLowerCase() !=
+                                supplierQuery.trim().toLowerCase(),
+                      )
+                      .toList();
+
+            Color stockToneColor(Product p) {
+              if (p.stock <= 0) return AppTheme.accentRose;
+              if (p.stock <= 5) return AppTheme.accentAmber;
+              return AppTheme.accentTeal;
+            }
+
+            String stockShortLabel(Product p) {
+              if (p.stock <= 0) return 'Out';
+              if (p.stock <= 5) return '${formatQuantity(p.stock)} low';
+              return p.formattedStock;
+            }
 
             Future<void> submit() async {
               if (isSaving) return;
@@ -894,14 +1025,15 @@ class _ProductListScreenState extends State<ProductListScreen> {
                     maxWidth: 520,
                     maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.90,
                   ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: theme.cardTheme.color,
+                  child: Material(
+                    color: theme.cardTheme.color,
+                    shape: RoundedRectangleBorder(
                       borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(24),
                       ),
-                      border: Border.all(color: AppTheme.borderColor(sheetCtx)),
+                      side: BorderSide(color: AppTheme.borderColor(sheetCtx)),
                     ),
+                    clipBehavior: Clip.antiAlias,
                     child: SafeArea(
                       top: false,
                       child: SingleChildScrollView(
@@ -968,7 +1100,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             ),
                             const SizedBox(height: 16),
 
-                            // Product picker or locked product summary
+                            // Product picker (searchable + smart suggestions) or locked product summary
                             if (initialProduct != null)
                               Container(
                                 padding: const EdgeInsets.all(12),
@@ -1013,44 +1145,451 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                   ],
                                 ),
                               )
-                            else
-                              DropdownButtonFormField<int>(
-                                initialValue: selectedProduct.id,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Product',
-                                  prefixIcon: Icon(Icons.inventory_2_outlined),
+                            else ...[
+                              // Selected Product Summary Card
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
                                 ),
-                                items: validProducts
-                                    .map(
-                                      (p) => DropdownMenuItem<int>(
-                                        value: p.id,
-                                        child: Text(
-                                          '${p.name} (${p.formattedStock})',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.accentTeal.withValues(
+                                    alpha: 0.08,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: AppTheme.accentTeal.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.inventory_2_outlined,
+                                      size: 18,
+                                      color: AppTheme.accentTeal,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            selectedProduct.name,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 2,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              if (selectedProduct.category !=
+                                                      null &&
+                                                  selectedProduct.category!
+                                                      .trim()
+                                                      .isNotEmpty)
+                                                Text(
+                                                  selectedProduct.category!,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: AppTheme.mutedText(
+                                                      sheetCtx,
+                                                    ),
+                                                  ),
+                                                ),
+                                              Text(
+                                                'Stock: ${selectedProduct.formattedStock}',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: stockToneColor(
+                                                    selectedProduct,
+                                                  ),
+                                                  fontFeatures:
+                                                      AppTheme.tabularFigures,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => setModalState(
+                                        () => showAllProductsList =
+                                            !showAllProductsList,
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: AppTheme.accentTeal,
+                                        minimumSize: const Size(0, 32),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
                                         ),
                                       ),
-                                    )
-                                    .toList(),
-                                onChanged: (val) {
-                                  if (val == null) return;
-                                  final picked = validProducts.firstWhere(
-                                    (p) => p.id == val,
-                                  );
-                                  setModalState(() {
-                                    selectedProduct = picked;
-                                    unitCostController.text =
-                                        picked.costPrice != null
-                                        ? (picked.costPrice! % 1 == 0
-                                              ? picked.costPrice!
-                                                    .toStringAsFixed(0)
-                                              : picked.costPrice!.toString())
-                                        : '';
-                                    updateCostPrice = picked.costPrice == null;
-                                  });
-                                },
+                                      child: Text(
+                                        showAllProductsList
+                                            ? 'Hide'
+                                            : 'Browse (${validProducts.length})',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
+                              const SizedBox(height: 8),
+
+                              // Search Product Input (with barcode scan)
+                              TextField(
+                                controller: productSearchController,
+                                onChanged: (val) =>
+                                    setModalState(() => productQuery = val),
+                                decoration: InputDecoration(
+                                  hintText:
+                                      'Search product, category, or barcode...',
+                                  isDense: true,
+                                  prefixIcon: Icon(
+                                    Icons.search_rounded,
+                                    size: 19,
+                                    color: AppTheme.mutedText(sheetCtx),
+                                  ),
+                                  suffixIcon: productQuery.isNotEmpty
+                                      ? IconButton(
+                                          tooltip: 'Clear search',
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                          ),
+                                          onPressed: () {
+                                            productSearchController.clear();
+                                            setModalState(
+                                              () => productQuery = '',
+                                            );
+                                          },
+                                        )
+                                      : IconButton(
+                                          tooltip: 'Scan barcode',
+                                          icon: const Icon(
+                                            Icons.qr_code_scanner_rounded,
+                                            size: 19,
+                                            color: AppTheme.accentTeal,
+                                          ),
+                                          onPressed: () async {
+                                            final code =
+                                                await Navigator.push<String>(
+                                                  modalCtx,
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        const ScannerScreen(
+                                                          title: 'Scan Product',
+                                                        ),
+                                                  ),
+                                                );
+                                            if (code == null ||
+                                                code.trim().isEmpty ||
+                                                !modalCtx.mounted) {
+                                              return;
+                                            }
+                                            final clean = code
+                                                .trim()
+                                                .toLowerCase();
+                                            final exact = validProducts
+                                                .where(
+                                                  (p) =>
+                                                      p.barcode
+                                                          ?.toLowerCase() ==
+                                                      clean,
+                                                )
+                                                .toList();
+                                            if (exact.isNotEmpty) {
+                                              selectProduct(exact.first);
+                                            } else {
+                                              productSearchController.text =
+                                                  code.trim();
+                                              setModalState(
+                                                () =>
+                                                    productQuery = code.trim(),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                ),
+                              ),
+
+                              // Live Search Results OR Browse All List
+                              if (productQuery.trim().isNotEmpty ||
+                                  showAllProductsList) ...[
+                                const SizedBox(height: 6),
+                                Builder(
+                                  builder: (ctx) {
+                                    final results = matchingProducts();
+                                    if (results.isEmpty) {
+                                      return Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.subtleSurface(ctx),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(
+                                            color: AppTheme.borderColor(ctx),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'No products matching "${productQuery.trim()}"',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: AppTheme.mutedText(ctx),
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      );
+                                    }
+
+                                    return Container(
+                                      constraints: const BoxConstraints(
+                                        maxHeight: 190,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.subtleSurface(ctx),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: AppTheme.borderColor(ctx),
+                                        ),
+                                      ),
+                                      child: ListView.separated(
+                                        shrinkWrap: true,
+                                        itemCount: results.length,
+                                        separatorBuilder: (_, _) => Divider(
+                                          height: 1,
+                                          color: AppTheme.borderColor(ctx),
+                                        ),
+                                        itemBuilder: (itemCtx, idx) {
+                                          final p = results[idx];
+                                          final isSelected =
+                                              p.id == selectedProduct.id;
+                                          final tone = stockToneColor(p);
+                                          return InkWell(
+                                            onTap: () => selectProduct(p),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 9,
+                                                  ),
+                                              child: Row(
+                                                children: [
+                                                  Container(
+                                                    width: 7,
+                                                    height: 7,
+                                                    decoration: BoxDecoration(
+                                                      color: tone,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Text(
+                                                          p.name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 13,
+                                                            fontWeight:
+                                                                isSelected
+                                                                ? FontWeight
+                                                                      .w800
+                                                                : FontWeight
+                                                                      .w600,
+                                                            color: isSelected
+                                                                ? AppTheme
+                                                                      .accentTeal
+                                                                : null,
+                                                          ),
+                                                        ),
+                                                        if (p.category !=
+                                                                null &&
+                                                            p.category!
+                                                                .trim()
+                                                                .isNotEmpty)
+                                                          Text(
+                                                            p.category!,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 10.5,
+                                                              color:
+                                                                  AppTheme.mutedText(
+                                                                    itemCtx,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 7,
+                                                          vertical: 2,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: tone.withValues(
+                                                        alpha: 0.12,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            20,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      stockShortLabel(p),
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: tone,
+                                                        fontFeatures: AppTheme
+                                                            .tabularFigures,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (isSelected) ...[
+                                                    const SizedBox(width: 6),
+                                                    const Icon(
+                                                      Icons.check_rounded,
+                                                      size: 16,
+                                                      color:
+                                                          AppTheme.accentTeal,
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ] else if (smartSuggestions.length > 1) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.auto_awesome_rounded,
+                                      size: 13,
+                                      color: AppTheme.accentOrange,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Smart Suggestions',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.mutedText(sheetCtx),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: smartSuggestions.map((p) {
+                                    final isSelected =
+                                        p.id == selectedProduct.id;
+                                    final tone = stockToneColor(p);
+                                    return ChoiceChip(
+                                      visualDensity: VisualDensity.compact,
+                                      showCheckmark: false,
+                                      selected: isSelected,
+                                      selectedColor: AppTheme.accentTeal,
+                                      backgroundColor: AppTheme.subtleSurface(
+                                        sheetCtx,
+                                      ),
+                                      side: BorderSide(
+                                        color: isSelected
+                                            ? AppTheme.accentTeal
+                                            : tone.withValues(alpha: 0.35),
+                                      ),
+                                      label: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(
+                                              color: isSelected
+                                                  ? Colors.white
+                                                  : tone,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 130,
+                                            ),
+                                            child: Text(
+                                              p.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '· ${stockShortLabel(p)}',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isSelected
+                                                  ? Colors.white.withValues(
+                                                      alpha: 0.9,
+                                                    )
+                                                  : tone,
+                                              fontFeatures:
+                                                  AppTheme.tabularFigures,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      labelStyle: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: isSelected
+                                            ? Colors.white
+                                            : theme.colorScheme.onSurface,
+                                      ),
+                                      onSelected: (_) => selectProduct(
+                                        p,
+                                        collapseList: false,
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ],
                             const SizedBox(height: 12),
 
                             // Quantity Delivered
@@ -1139,42 +1678,54 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     color: AppTheme.borderColor(sheetCtx),
                                   ),
                                 ),
-                                child: Row(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Icon(
-                                      Icons.calendar_month_rounded,
-                                      size: 18,
-                                      color: AppTheme.accentTeal,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Delivery Date',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: AppTheme.mutedText(
-                                                sheetCtx,
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.calendar_month_rounded,
+                                          size: 18,
+                                          color: AppTheme.accentTeal,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Delivery Date',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: AppTheme.mutedText(
+                                                    sheetCtx,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
+                                              Text(
+                                                DateFormat(
+                                                  'MMM d, yyyy',
+                                                ).format(deliveryDate),
+                                                style: const TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                          Text(
-                                            DateFormat(
-                                              'MMM d, yyyy',
-                                            ).format(deliveryDate),
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                        ),
+                                        Icon(
+                                          Icons.edit_calendar_outlined,
+                                          size: 16,
+                                          color: AppTheme.mutedText(sheetCtx),
+                                        ),
+                                      ],
                                     ),
+                                    const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 6,
+                                      runSpacing: 4,
                                       children: [
                                         ChoiceChip(
                                           visualDensity: VisualDensity.compact,
@@ -1226,6 +1777,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     controller: supplierController,
                                     textCapitalization:
                                         TextCapitalization.words,
+                                    onChanged: (val) => setModalState(
+                                      () => supplierQuery = val,
+                                    ),
                                     decoration: const InputDecoration(
                                       labelText: 'Supplier (Optional)',
                                       hintText: 'Distributor',
@@ -1250,6 +1804,34 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 ),
                               ],
                             ),
+                            if (filteredSuppliers.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: filteredSuppliers.map((supplier) {
+                                  return ActionChip(
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: const Icon(
+                                      Icons.storefront_outlined,
+                                      size: 13,
+                                      color: AppTheme.accentIndigo,
+                                    ),
+                                    label: Text(supplier),
+                                    labelStyle: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    onPressed: () {
+                                      supplierController.text = supplier;
+                                      setModalState(
+                                        () => supplierQuery = supplier,
+                                      );
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ],
                             const SizedBox(height: 4),
                             CheckboxListTile(
                               value: updateCostPrice,
@@ -1321,14 +1903,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
               ),
             );
           },
+        ),
         );
       },
     );
-
-    qtyController.dispose();
-    supplierController.dispose();
-    unitCostController.dispose();
-    notesController.dispose();
   }
 
   Future<void> _showDeliveriesLogSheet(
@@ -1339,39 +1917,386 @@ class _ProductListScreenState extends State<ProductListScreen> {
     if (stockProvider == null) return;
     stockProvider.fetchMovements();
 
+    final productsById = <int, Product>{
+      for (final p in allProducts)
+        if (p.id != null) p.id!: p,
+    };
+
     bool deliveriesOnly = true;
+    _DeliveryLogPeriod logPeriod = _DeliveryLogPeriod.all;
+    DateTime selectedDate = DateTime.now();
+    DateTime selectedWeekStart = startOfCalendarWeek(DateTime.now());
+    DateTime selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    int selectedYear = DateTime.now().year;
+    String selectedLogCategory = 'All';
+    final logSearchController = TextEditingController();
+    String logQuery = '';
+    bool isExportingPdf = false;
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+    bool isSameDay(DateTime a, DateTime b) =>
+        a.year == b.year && a.month == b.month && a.day == b.day;
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
-        return StatefulBuilder(
+        return _ModalControllerScope(
+          onDispose: logSearchController.dispose,
+          child: StatefulBuilder(
           builder: (modalCtx, setModalState) {
             final theme = Theme.of(modalCtx);
+            final now = DateTime.now();
+
+            String periodTypeLabel(_DeliveryLogPeriod p) => switch (p) {
+              _DeliveryLogPeriod.all => 'All Time',
+              _DeliveryLogPeriod.daily => 'Daily',
+              _DeliveryLogPeriod.weekly => 'Weekly',
+              _DeliveryLogPeriod.monthly => 'Monthly',
+              _DeliveryLogPeriod.yearly => 'Yearly',
+            };
+
+            String periodChipLabel(_DeliveryLogPeriod p) {
+              switch (p) {
+                case _DeliveryLogPeriod.all:
+                  return 'All';
+                case _DeliveryLogPeriod.daily:
+                  return isSameDay(selectedDate, now)
+                      ? 'Daily'
+                      : DateFormat('MMM d').format(selectedDate);
+                case _DeliveryLogPeriod.weekly:
+                  if (isSameDay(selectedWeekStart, startOfCalendarWeek(now))) {
+                    return 'Weekly';
+                  }
+                  final end = endOfCalendarWeek(selectedWeekStart);
+                  if (selectedWeekStart.month == end.month) {
+                    return '${DateFormat('MMM d').format(selectedWeekStart)}–${end.day}';
+                  }
+                  return '${DateFormat('MMM d').format(selectedWeekStart)}–${DateFormat('MMM d').format(end)}';
+                case _DeliveryLogPeriod.monthly:
+                  final isThisMonth =
+                      selectedMonth.year == now.year &&
+                      selectedMonth.month == now.month;
+                  return isThisMonth
+                      ? 'Monthly'
+                      : DateFormat('MMM yyyy').format(selectedMonth);
+                case _DeliveryLogPeriod.yearly:
+                  return selectedYear == now.year ? 'Yearly' : '$selectedYear';
+              }
+            }
+
+            String periodRangeLabel() {
+              switch (logPeriod) {
+                case _DeliveryLogPeriod.all:
+                  return 'All Time';
+                case _DeliveryLogPeriod.daily:
+                  return isSameDay(selectedDate, now)
+                      ? 'Today (${DateFormat('MMM d, yyyy').format(selectedDate)})'
+                      : DateFormat('MMM d, yyyy').format(selectedDate);
+                case _DeliveryLogPeriod.weekly:
+                  final range = formatWeekRangeLabel(selectedWeekStart);
+                  return isSameDay(selectedWeekStart, startOfCalendarWeek(now))
+                      ? 'This Week ($range)'
+                      : 'Week of $range';
+                case _DeliveryLogPeriod.monthly:
+                  return DateFormat('MMMM yyyy').format(selectedMonth);
+                case _DeliveryLogPeriod.yearly:
+                  return 'Year $selectedYear';
+              }
+            }
+
+            bool matchesPeriod(DateTime d) {
+              final day = DateTime(d.year, d.month, d.day);
+              switch (logPeriod) {
+                case _DeliveryLogPeriod.all:
+                  return true;
+                case _DeliveryLogPeriod.daily:
+                  return isSameDay(day, selectedDate);
+                case _DeliveryLogPeriod.weekly:
+                  final start = DateTime(
+                    selectedWeekStart.year,
+                    selectedWeekStart.month,
+                    selectedWeekStart.day,
+                  );
+                  final end = endOfCalendarWeek(start);
+                  return !day.isBefore(start) && !day.isAfter(end);
+                case _DeliveryLogPeriod.monthly:
+                  return day.year == selectedMonth.year &&
+                      day.month == selectedMonth.month;
+                case _DeliveryLogPeriod.yearly:
+                  return day.year == selectedYear;
+              }
+            }
+
+            void stepPeriod(int delta) {
+              HapticFeedback.selectionClick();
+              setModalState(() {
+                switch (logPeriod) {
+                  case _DeliveryLogPeriod.daily:
+                    final next = DateTime(
+                      selectedDate.year,
+                      selectedDate.month,
+                      selectedDate.day + delta,
+                    );
+                    if (!next.isBefore(DateTime(2020, 1, 1))) {
+                      selectedDate = next;
+                    }
+                    break;
+                  case _DeliveryLogPeriod.weekly:
+                    final next = DateTime(
+                      selectedWeekStart.year,
+                      selectedWeekStart.month,
+                      selectedWeekStart.day + (delta * 7),
+                    );
+                    if (!next.isBefore(DateTime(2020, 1, 1))) {
+                      selectedWeekStart = next;
+                    }
+                    break;
+                  case _DeliveryLogPeriod.monthly:
+                    final next = DateTime(
+                      selectedMonth.year,
+                      selectedMonth.month + delta,
+                    );
+                    if (next.year >= 2020) {
+                      selectedMonth = next;
+                    }
+                    break;
+                  case _DeliveryLogPeriod.yearly:
+                    selectedYear = (selectedYear + delta).clamp(
+                      2020,
+                      now.year + 1,
+                    );
+                    break;
+                  case _DeliveryLogPeriod.all:
+                    break;
+                }
+              });
+            }
+
+            Future<void> openPeriodPicker([_DeliveryLogPeriod? target]) async {
+              final p = target ??
+                  (logPeriod == _DeliveryLogPeriod.all
+                      ? _DeliveryLogPeriod.daily
+                      : logPeriod);
+              switch (p) {
+                case _DeliveryLogPeriod.daily:
+                case _DeliveryLogPeriod.all:
+                  final picked = await showDatePicker(
+                    context: modalCtx,
+                    initialDate: selectedDate,
+                    firstDate: DateTime(2020),
+                    lastDate: now.add(const Duration(days: 365)),
+                  );
+                  if (picked != null && modalCtx.mounted) {
+                    setModalState(() {
+                      selectedDate = DateTime(
+                        picked.year,
+                        picked.month,
+                        picked.day,
+                      );
+                      logPeriod = _DeliveryLogPeriod.daily;
+                    });
+                  }
+                  break;
+                case _DeliveryLogPeriod.weekly:
+                  final picked = await showWeekPickerDialog(
+                    modalCtx,
+                    initialWeekStart: selectedWeekStart,
+                  );
+                  if (picked != null && modalCtx.mounted) {
+                    setModalState(() {
+                      selectedWeekStart = picked;
+                      logPeriod = _DeliveryLogPeriod.weekly;
+                    });
+                  }
+                  break;
+                case _DeliveryLogPeriod.monthly:
+                  final picked = await showMonthYearPickerDialog(
+                    modalCtx,
+                    initialMonth: selectedMonth,
+                  );
+                  if (picked != null && modalCtx.mounted) {
+                    setModalState(() {
+                      selectedMonth = picked;
+                      logPeriod = _DeliveryLogPeriod.monthly;
+                    });
+                  }
+                  break;
+                case _DeliveryLogPeriod.yearly:
+                  final picked = await showYearPickerDialog(
+                    modalCtx,
+                    initialYear: selectedYear,
+                  );
+                  if (picked != null && modalCtx.mounted) {
+                    setModalState(() {
+                      selectedYear = picked;
+                      logPeriod = _DeliveryLogPeriod.yearly;
+                    });
+                  }
+                  break;
+              }
+            }
+
+            String exportFileName() {
+              final kind = deliveriesOnly ? 'Deliveries' : 'StockLogs';
+              final periodTag = switch (logPeriod) {
+                _DeliveryLogPeriod.daily =>
+                  'Daily_${DateFormat('yyyy-MM-dd').format(selectedDate)}',
+                _DeliveryLogPeriod.weekly =>
+                  'Weekly_${DateFormat('yyyy-MM-dd').format(selectedWeekStart)}',
+                _DeliveryLogPeriod.monthly =>
+                  'Monthly_${DateFormat('yyyy-MM').format(selectedMonth)}',
+                _DeliveryLogPeriod.yearly => 'Yearly_$selectedYear',
+                _DeliveryLogPeriod.all => 'AllTime',
+              };
+              return 'TindaKo_${kind}_$periodTag.pdf';
+            }
+
             return AnimatedBuilder(
               animation: stockProvider,
               builder: (ctx, _) {
-                final items = deliveriesOnly
+                final baseItems = deliveriesOnly
                     ? stockProvider.deliveries
                     : stockProvider.movements;
+
+                // Collect available categories across products + movements
+                final categorySet = <String>{};
+                for (final p in allProducts) {
+                  final c = p.category?.trim();
+                  if (c != null && c.isNotEmpty) categorySet.add(c);
+                }
+                for (final m in stockProvider.movements) {
+                  final c =
+                      (m.productCategory ?? productsById[m.productId]?.category)
+                          ?.trim();
+                  if (c != null && c.isNotEmpty) categorySet.add(c);
+                }
+                final logCategories = <String>[
+                  'All',
+                  ...(categorySet.toList()
+                    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()))),
+                ];
+                if (selectedLogCategory != 'All' &&
+                    !logCategories.contains(selectedLogCategory)) {
+                  selectedLogCategory = 'All';
+                }
+
+                final q = logQuery.trim().toLowerCase();
+                final items = baseItems.where((m) {
+                  if (!matchesPeriod(m.deliveryDate)) return false;
+                  final cat =
+                      (m.productCategory ?? productsById[m.productId]?.category)
+                          ?.trim();
+                  if (selectedLogCategory != 'All' &&
+                      cat != selectedLogCategory) {
+                    return false;
+                  }
+                  if (q.isEmpty) return true;
+                  final name = (m.productName ??
+                          productsById[m.productId]?.name ??
+                          '')
+                      .toLowerCase();
+                  final supplier = (m.supplierName ?? '').toLowerCase();
+                  final notes = (m.notes ?? '').toLowerCase();
+                  final catLower = (cat ?? '').toLowerCase();
+                  final dateStr = DateFormat(
+                    'MMM d, yyyy',
+                  ).format(m.deliveryDate).toLowerCase();
+                  return name.contains(q) ||
+                      supplier.contains(q) ||
+                      notes.contains(q) ||
+                      catLower.contains(q) ||
+                      dateStr.contains(q);
+                }).toList();
+
+                final hasActiveFilter =
+                    logPeriod != _DeliveryLogPeriod.all ||
+                    selectedLogCategory != 'All' ||
+                    logQuery.trim().isNotEmpty;
+
+                Future<void> runPdfExport({required bool saveToFile}) async {
+                  if (isExportingPdf || items.isEmpty) return;
+                  setModalState(() => isExportingPdf = true);
+                  try {
+                    final settings = context.read<SettingsProvider>();
+                    final auth = context.read<AuthProvider>();
+                    final storeName = settings.effectiveStoreName(
+                      auth.currentUser?.fullName,
+                    );
+                    final fileName = exportFileName();
+                    final pType = periodTypeLabel(logPeriod);
+                    final pRange = periodRangeLabel();
+
+                    if (saveToFile) {
+                      final saved =
+                          await PdfService.saveOrShareStockMovementsReport(
+                            movements: items,
+                            deliveriesOnly: deliveriesOnly,
+                            periodTypeLabel: pType,
+                            periodRangeLabel: pRange,
+                            categoryLabel: selectedLogCategory,
+                            storeName: storeName,
+                            storeAddress: settings.storeAddress,
+                            storePhone: settings.storePhone,
+                            productsById: productsById,
+                            fileName: fileName,
+                          );
+                      if (saved != null && context.mounted) {
+                        AppToast.show(
+                          context,
+                          message: saved == 'shared'
+                              ? '${deliveriesOnly ? 'Deliveries' : 'Stock Logs'} PDF ready to share'
+                              : 'Saved PDF: $fileName',
+                        );
+                      }
+                    } else {
+                      await PdfService.generateStockMovementsReport(
+                        movements: items,
+                        deliveriesOnly: deliveriesOnly,
+                        periodTypeLabel: pType,
+                        periodRangeLabel: pRange,
+                        categoryLabel: selectedLogCategory,
+                        storeName: storeName,
+                        storeAddress: settings.storeAddress,
+                        storePhone: settings.storePhone,
+                        productsById: productsById,
+                        fileName: fileName,
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      AppToast.show(
+                        context,
+                        message: 'Failed to export PDF: $e',
+                        isError: true,
+                      );
+                    }
+                  } finally {
+                    if (modalCtx.mounted) {
+                      setModalState(() => isExportingPdf = false);
+                    }
+                  }
+                }
 
                 return Center(
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: 560,
-                      maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
+                      maxWidth: 600,
+                      maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.90,
                     ),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.cardTheme.color,
+                    child: Material(
+                      color: theme.cardTheme.color,
+                      shape: RoundedRectangleBorder(
                         borderRadius: const BorderRadius.vertical(
                           top: Radius.circular(24),
                         ),
-                        border: Border.all(
+                        side: BorderSide(
                           color: AppTheme.borderColor(sheetCtx),
                         ),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: SafeArea(
                         top: false,
                         child: Column(
@@ -1389,9 +2314,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
                             Padding(
                               padding: const EdgeInsets.fromLTRB(
                                 20,
-                                14,
                                 12,
-                                10,
+                                12,
+                                8,
                               ),
                               child: Row(
                                 children: [
@@ -1440,86 +2365,388 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                 ],
                               ),
                             ),
+                            Flexible(
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                alignment: WrapAlignment.spaceBetween,
-                                crossAxisAlignment: WrapCrossAlignment.center,
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Wrap(
+                                      spacing: 6,
+                                      children: [
+                                        ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: const Text('Deliveries'),
+                                          selected: deliveriesOnly,
+                                          showCheckmark: false,
+                                          selectedColor: AppTheme.accentTeal,
+                                          labelStyle: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: deliveriesOnly
+                                                ? Colors.white
+                                                : theme.colorScheme.onSurface,
+                                          ),
+                                          onSelected: (_) => setModalState(
+                                            () => deliveriesOnly = true,
+                                          ),
+                                        ),
+                                        ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: const Text('All Logs'),
+                                          selected: !deliveriesOnly,
+                                          showCheckmark: false,
+                                          selectedColor: AppTheme.accentIndigo,
+                                          labelStyle: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: !deliveriesOnly
+                                                ? Colors.white
+                                                : theme.colorScheme.onSurface,
+                                          ),
+                                          onSelected: (_) => setModalState(
+                                            () => deliveriesOnly = false,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    ElevatedButton.icon(
+                                      onPressed: allProducts.isEmpty
+                                          ? null
+                                          : () {
+                                              Navigator.of(sheetCtx).pop();
+                                              _showRecordDeliverySheet(
+                                                context,
+                                                allProducts,
+                                              );
+                                            },
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.accentTeal,
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size(0, 36),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.add_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text(
+                                        'Record Delivery',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            // Search + Calendar Picker Row
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                              child: Row(
                                 children: [
-                                  Wrap(
-                                    spacing: 6,
-                                    children: [
-                                      ChoiceChip(
-                                        visualDensity: VisualDensity.compact,
-                                        label: const Text('Deliveries'),
-                                        selected: deliveriesOnly,
-                                        showCheckmark: false,
-                                        selectedColor: AppTheme.accentTeal,
-                                        labelStyle: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: deliveriesOnly
-                                              ? Colors.white
-                                              : theme.colorScheme.onSurface,
+                                  Expanded(
+                                    child: TextField(
+                                      controller: logSearchController,
+                                      onChanged: (val) =>
+                                          setModalState(() => logQuery = val),
+                                      decoration: InputDecoration(
+                                        hintText:
+                                            'Search product, category, supplier...',
+                                        isDense: true,
+                                        prefixIcon: Icon(
+                                          Icons.search_rounded,
+                                          size: 19,
+                                          color: AppTheme.mutedText(sheetCtx),
                                         ),
-                                        onSelected: (_) => setModalState(
-                                          () => deliveriesOnly = true,
-                                        ),
+                                        suffixIcon: logQuery.isNotEmpty
+                                            ? IconButton(
+                                                tooltip: 'Clear search',
+                                                icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  size: 18,
+                                                ),
+                                                onPressed: () {
+                                                  logSearchController.clear();
+                                                  setModalState(
+                                                    () => logQuery = '',
+                                                  );
+                                                },
+                                              )
+                                            : null,
                                       ),
-                                      ChoiceChip(
-                                        visualDensity: VisualDensity.compact,
-                                        label: const Text('All Logs'),
-                                        selected: !deliveriesOnly,
-                                        showCheckmark: false,
-                                        selectedColor: AppTheme.accentIndigo,
-                                        labelStyle: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: !deliveriesOnly
-                                              ? Colors.white
-                                              : theme.colorScheme.onSurface,
-                                        ),
-                                        onSelected: (_) => setModalState(
-                                          () => deliveriesOnly = false,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                  ElevatedButton.icon(
-                                    onPressed: allProducts.isEmpty
-                                        ? null
-                                        : () {
-                                            Navigator.of(sheetCtx).pop();
-                                            _showRecordDeliverySheet(
-                                              context,
-                                              allProducts,
-                                            );
-                                          },
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppTheme.accentTeal,
-                                      foregroundColor: Colors.white,
-                                      minimumSize: const Size(0, 36),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
+                                  const SizedBox(width: 8),
+                                  Material(
+                                    color: AppTheme.subtleSurface(sheetCtx),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                      side: BorderSide(
+                                        color: logPeriod !=
+                                                _DeliveryLogPeriod.all
+                                            ? AppTheme.accentTeal
+                                            : AppTheme.borderColor(sheetCtx),
                                       ),
                                     ),
-                                    icon: const Icon(
-                                      Icons.add_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text(
-                                      'Record Delivery',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () => openPeriodPicker(),
+                                      child: SizedBox(
+                                        width: 44,
+                                        height: 44,
+                                        child: Tooltip(
+                                          message:
+                                              logPeriod ==
+                                                  _DeliveryLogPeriod.weekly
+                                              ? 'Select Week'
+                                              : (logPeriod ==
+                                                        _DeliveryLogPeriod
+                                                            .monthly
+                                                    ? 'Select Month & Year'
+                                                    : (logPeriod ==
+                                                              _DeliveryLogPeriod
+                                                                  .yearly
+                                                          ? 'Select Year'
+                                                          : 'Select Date')),
+                                          child: const Icon(
+                                            Icons.calendar_month_rounded,
+                                            size: 20,
+                                            color: AppTheme.accentTeal,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
+
+                            // Period Filter Chips (All, Daily, Weekly, Monthly, Yearly)
+                            SizedBox(
+                              height: 38,
+                              child: ListView(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                ),
+                                children: _DeliveryLogPeriod.values.map((p) {
+                                  final selected = logPeriod == p;
+                                  final hasPicker =
+                                      p != _DeliveryLogPeriod.all;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      visualDensity: VisualDensity.compact,
+                                      showCheckmark: false,
+                                      selected: selected,
+                                      selectedColor: AppTheme.accentTeal,
+                                      backgroundColor: AppTheme.subtleSurface(
+                                        sheetCtx,
+                                      ),
+                                      side: BorderSide(
+                                        color: selected
+                                            ? AppTheme.accentTeal
+                                            : AppTheme.borderColor(sheetCtx),
+                                      ),
+                                      label: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(periodChipLabel(p)),
+                                          if (selected && hasPicker) ...[
+                                            const SizedBox(width: 2),
+                                            const Icon(
+                                              Icons.arrow_drop_down_rounded,
+                                              size: 16,
+                                              color: Colors.white,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      labelStyle: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: selected
+                                            ? Colors.white
+                                            : theme.colorScheme.onSurface,
+                                      ),
+                                      onSelected: (_) {
+                                        HapticFeedback.selectionClick();
+                                        if (selected && hasPicker) {
+                                          openPeriodPicker(p);
+                                        } else {
+                                          setModalState(() => logPeriod = p);
+                                        }
+                                      },
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+
+                            // Active Period Stepper Strip
+                            if (logPeriod != _DeliveryLogPeriod.all)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  6,
+                                  20,
+                                  2,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.subtleSurface(sheetCtx),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: AppTheme.borderColor(sheetCtx),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: InkWell(
+                                          onTap: () => openPeriodPicker(),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 4,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Flexible(
+                                                  child: Text(
+                                                    periodRangeLabel(),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 2),
+                                                const Icon(
+                                                  Icons.arrow_drop_down_rounded,
+                                                  size: 16,
+                                                  color: AppTheme.accentTeal,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Previous',
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 30,
+                                          minHeight: 30,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        icon: const Icon(
+                                          Icons.chevron_left_rounded,
+                                          size: 20,
+                                        ),
+                                        onPressed: () => stepPeriod(-1),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Next',
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 30,
+                                          minHeight: 30,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        icon: const Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 20,
+                                        ),
+                                        onPressed: () => stepPeriod(1),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+
+                            // Category Filter Chips
+                            if (logCategories.length > 1)
+                              SizedBox(
+                                height: 42,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    6,
+                                    20,
+                                    4,
+                                  ),
+                                  itemCount: logCategories.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(width: 6),
+                                  itemBuilder: (catCtx, idx) {
+                                    final cat = logCategories[idx];
+                                    final isSelected =
+                                        selectedLogCategory == cat;
+                                    return ChoiceChip(
+                                      visualDensity: VisualDensity.compact,
+                                      showCheckmark: false,
+                                      selected: isSelected,
+                                      selectedColor: AppTheme.accentOrange,
+                                      backgroundColor: AppTheme.subtleSurface(
+                                        catCtx,
+                                      ),
+                                      side: BorderSide(
+                                        color: isSelected
+                                            ? AppTheme.accentOrange
+                                            : AppTheme.borderColor(catCtx),
+                                      ),
+                                      label: Text(cat),
+                                      labelStyle: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: isSelected
+                                            ? Colors.white
+                                            : theme.colorScheme.onSurface,
+                                      ),
+                                      onSelected: (_) {
+                                        HapticFeedback.selectionClick();
+                                        setModalState(
+                                          () => selectedLogCategory = cat,
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
+
+                            const SizedBox(height: 6),
                             const Divider(height: 1),
                             if (stockProvider.isLoading && items.isEmpty)
                               const Padding(
@@ -1530,63 +2757,89 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               )
                             else if (items.isEmpty)
                               Padding(
-                                padding: const EdgeInsets.all(28),
+                                padding: const EdgeInsets.all(24),
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
-                                      Icons.local_shipping_outlined,
+                                      hasActiveFilter
+                                          ? Icons.search_off_rounded
+                                          : Icons.local_shipping_outlined,
                                       size: 36,
                                       color: AppTheme.mutedText(sheetCtx),
                                     ),
                                     const SizedBox(height: 10),
-                                    const Text(
-                                      'No stock deliveries logged yet',
-                                      style: TextStyle(
+                                    Text(
+                                      hasActiveFilter
+                                          ? 'No matching logs found'
+                                          : 'No stock deliveries logged yet',
+                                      style: const TextStyle(
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,
                                       ),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Record incoming deliveries to track supplier dates and accurate Beginning/Ending stock.',
+                                      hasActiveFilter
+                                          ? 'Try another period, category, or search term.'
+                                          : 'Record incoming deliveries to track supplier dates and accurate Beginning/Ending stock.',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: AppTheme.mutedText(sheetCtx),
                                       ),
                                     ),
+                                    if (hasActiveFilter) ...[
+                                      const SizedBox(height: 10),
+                                      OutlinedButton(
+                                        onPressed: () {
+                                          logSearchController.clear();
+                                          setModalState(() {
+                                            logPeriod = _DeliveryLogPeriod.all;
+                                            selectedLogCategory = 'All';
+                                            logQuery = '';
+                                          });
+                                        },
+                                        child: const Text('Reset Filters'),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               )
                             else
-                              Flexible(
-                                child: ListView.separated(
-                                  shrinkWrap: true,
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    12,
-                                    20,
-                                    20,
-                                  ),
+                              ListView.separated(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  10,
+                                  20,
+                                  12,
+                                ),
                                   itemCount: items.length,
                                   separatorBuilder: (_, _) =>
                                       const SizedBox(height: 8),
                                   itemBuilder: (ctx, index) {
                                     final m = items[index];
+                                    final prod = productsById[m.productId];
                                     final isPositive = m.quantity >= 0;
                                     final badgeColor = m.isDelivery
                                         ? AppTheme.accentTeal
                                         : (isPositive
                                               ? AppTheme.accentIndigo
                                               : AppTheme.accentRose);
+                                    final rawUnit =
+                                        m.productUnit ?? prod?.unit;
                                     final unitSuffix =
-                                        (m.productUnit != null &&
-                                            m.productUnit!.trim().isNotEmpty)
-                                        ? ' ${m.productUnit!.trim()}'
+                                        (rawUnit != null &&
+                                            rawUnit.trim().isNotEmpty)
+                                        ? ' ${rawUnit.trim()}'
                                         : '';
                                     final qtyText =
                                         '${isPositive ? '+' : '-'}${formatQuantity(m.quantity.abs())}$unitSuffix';
+                                    final catLabel =
+                                        (m.productCategory ?? prod?.category)
+                                            ?.trim();
 
                                     return Container(
                                       padding: const EdgeInsets.all(12),
@@ -1608,6 +2861,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                               children: [
                                                 Text(
                                                   m.productName ??
+                                                      prod?.name ??
                                                       'Product #${m.productId}',
                                                   style: const TextStyle(
                                                     fontSize: 13.5,
@@ -1636,6 +2890,18 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                                             ),
                                                       ),
                                                     ),
+                                                    if (catLabel != null &&
+                                                        catLabel.isNotEmpty)
+                                                      Text(
+                                                        '· $catLabel',
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: AppTheme
+                                                              .accentOrange,
+                                                        ),
+                                                      ),
                                                     if (m.supplierName !=
                                                             null &&
                                                         m.supplierName!
@@ -1741,7 +3007,90 @@ class _ProductListScreenState extends State<ProductListScreen> {
                                     );
                                   },
                                 ),
+                                  ],
+                                ),
                               ),
+                            ),
+
+                            // Bottom PDF Export & Print Bar
+                            if (items.isNotEmpty) ...[
+                              const Divider(height: 1),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  10,
+                                  20,
+                                  14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        onPressed: isExportingPdf
+                                            ? null
+                                            : () => runPdfExport(
+                                                  saveToFile: true,
+                                                ),
+                                        style: OutlinedButton.styleFrom(
+                                          minimumSize: const Size(0, 42),
+                                          foregroundColor:
+                                              AppTheme.accentOrange,
+                                          side: BorderSide(
+                                            color: AppTheme.accentOrange
+                                                .withValues(alpha: 0.45),
+                                          ),
+                                        ),
+                                        icon: Icon(
+                                          isDesktop
+                                              ? Icons.download_rounded
+                                              : Icons.share_rounded,
+                                          size: 18,
+                                        ),
+                                        label: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            isDesktop
+                                                ? 'Save PDF'
+                                                : 'Share PDF',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: ElevatedButton.icon(
+                                        onPressed: isExportingPdf
+                                            ? null
+                                            : () => runPdfExport(
+                                                  saveToFile: false,
+                                                ),
+                                        style: ElevatedButton.styleFrom(
+                                          minimumSize: const Size(0, 42),
+                                        ),
+                                        icon: isExportingPdf
+                                            ? const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.print_rounded,
+                                                size: 18,
+                                              ),
+                                        label: const FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text('Print PDF'),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1751,6 +3100,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
               },
             );
           },
+        ),
         );
       },
     );
@@ -2844,4 +4194,28 @@ class _EmptyInventoryState extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Disposes modal-owned controllers only when the bottom sheet route actually
+/// unmounts (after its dismiss animation completes), preventing disposed
+/// controller errors during pop transitions.
+class _ModalControllerScope extends StatefulWidget {
+  final VoidCallback onDispose;
+  final Widget child;
+
+  const _ModalControllerScope({required this.onDispose, required this.child});
+
+  @override
+  State<_ModalControllerScope> createState() => _ModalControllerScopeState();
+}
+
+class _ModalControllerScopeState extends State<_ModalControllerScope> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
